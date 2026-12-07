@@ -345,6 +345,12 @@ class _Card:
         self._label(self.PAD, y, f"{rank:02d}", "nw", fonts["rank"], MUTED)
         divider = canvas.create_line(self.X_DIV, y, self.X_DIV, y + 10, fill=HAIRLINE)
 
+        year_w = measure(fonts["year"], str(result["year"])) + 10
+        title = fit_text(
+            title,
+            fonts["title"],
+            x_right - self.SCORE_COL - self.X_TEXT - year_w,
+        )
         self._label(self.X_TEXT, y, title, "nw", fonts["title"], TEXT)
         year_x = self.X_TEXT + measure(fonts["title"], title) + 10
         self._label(
@@ -602,6 +608,8 @@ class CineSearchApp(ctk.CTk):
         self.title("CineSearch")
         self.geometry("1040x820")
         self.minsize(900, 620)
+        self.update_idletasks()
+        self._dark_titlebar()
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(5, weight=1)
         self._build_header()
@@ -630,7 +638,7 @@ class CineSearchApp(ctk.CTk):
         self.results: list[dict[str, Any]] = []
         self.arts: list[_Card] = []
         self.generation = 0
-        self.searched = False
+        self.phase = "start"
         self._canvas_w = 0
         self._canvas_h = 0
         self._redraw_job: str | None = None
@@ -639,6 +647,29 @@ class CineSearchApp(ctk.CTk):
         self.bind_all("<KeyPress-slash>", self._on_shortcut)
         self.bind_all("<Escape>", self._on_escape)
         self._render([])
+
+    def _dark_titlebar(self) -> None:
+        """Ask Windows to paint the title bar dark so it matches the window."""
+        try:
+            dwm = ctypes.windll.dwmapi  # type: ignore[attr-defined]
+            parent = ctypes.windll.user32.GetParent(self.winfo_id())  # type: ignore[attr-defined]
+            value = ctypes.c_int(1)
+            for attribute in (20, 19):  # immersive dark mode, pre-21H1 value
+                dwm.DwmSetWindowAttribute(
+                    parent, attribute, ctypes.byref(value), ctypes.sizeof(value)
+                )
+            # Windows 11 also lets the colours be set directly; without this the
+            # caption text can stay dark on the dark bar.
+            live = {
+                35: 0x000D0B0A,  # caption colour, #0A0B0D as COLORREF
+                36: 0x00FAF7F5,  # text colour, #F5F7FA as COLORREF
+            }
+            for attribute, colour in live.items():
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(  # type: ignore[attr-defined]
+                    parent, attribute, ctypes.byref(ctypes.c_int(colour)), 4
+                )
+        except Exception:  # non-Windows or restricted: keep the system bar
+            pass
 
     def _resolve_fonts(self) -> None:
         """Pick installed families and build the type ramp."""
@@ -710,7 +741,7 @@ class CineSearchApp(ctk.CTk):
         readout = ctk.CTkFrame(header, fg_color="transparent")
         readout.grid(row=0, column=1, sticky="ne")
         self.latency = ctk.CTkLabel(
-            readout, text="\u2014", font=self._ctk_font(22, mono=True), text_color=TEXT
+            readout, text="\u2014", font=self._ctk_font(22, mono=True), text_color=MUTED
         )
         self.latency.pack(anchor="e")
         self._caption(readout, "Search ms").pack(anchor="e")
@@ -804,6 +835,7 @@ class CineSearchApp(ctk.CTk):
         round_rect(canvas, 0, 0, width, height, 10, fill=SURFACE, outline="")
         label_font, text_font = self.fonts["label"], self.fonts["meta"]
         tokens, stems, expanded = self._strip_trace
+        stems = "no content words" if stems in ("", "\u2014") else stems
         middle = height / 2
         x = 16
         canvas.create_text(
@@ -891,9 +923,9 @@ class CineSearchApp(ctk.CTk):
         """
         query = self.query.get().strip()
         if not query:
-            self.latency.configure(text="\u2014")
+            self.latency.configure(text="\u2014", text_color=MUTED)
             self.count.configure(text="")
-            self.searched = False
+            self.phase = "start"
             self._strip_trace = ("", "", "")
             self._draw_strip()
             self._render([])
@@ -916,15 +948,25 @@ class CineSearchApp(ctk.CTk):
         tokens, stems, expanded = trace_parts(output["query_trace"])
         self._strip_trace = (tokens, stems, expanded)
         self._draw_strip()
-        self.latency.configure(text=f"{elapsed:.1f}")
+        self.latency.configure(text=f"{elapsed:.1f}", text_color=TEXT)
         note = "" if setup == SETUPS[0] else " \u00b7 setup pending #7/#8"
         self.count.configure(text=f"{len(results)} results{note}" if results else "")
-        self.searched = True
+        if not output["query_trace"]["stems"]:
+            self.phase = "filler"
+        elif results:
+            self.phase = "results"
+        else:
+            self.phase = "nomatch"
         self._render(results)
         return "break"
 
-    def _render(self, results: list[dict[str, Any]]) -> None:
-        """Draw the ranked results onto the canvas and start the reveal."""
+    def _render(self, results: list[dict[str, Any]], animate: bool = True) -> None:
+        """Draw the ranked results onto the canvas and start the reveal.
+
+        Args:
+            results: Ranked results to draw; empty shows the placeholder.
+            animate: Whether to play the staggered entrance fade.
+        """
         self.results = results
         self.canvas.delete("all")
         self.generation += 1
@@ -944,11 +986,12 @@ class CineSearchApp(ctk.CTk):
 
         y = 0
         self.arts = []
+        reveal = self.motion and animate
         for index, result in enumerate(results):
-            art = _Card(self.canvas, self.fonts, dim=self.motion)
+            art = _Card(self.canvas, self.fonts, dim=reveal)
             y += art.draw(y, width, index + 1, result, wrap, wrap_full) + CARD_GAP
             self.arts.append(art)
-            if self.motion:
+            if reveal:
                 self.after(
                     index * STAGGER_MS, lambda a=art, g=generation: self._fade(a, g)
                 )
@@ -966,14 +1009,24 @@ class CineSearchApp(ctk.CTk):
         sub_font = self.fonts["subhint"]
         chip_font = self.fonts["tag"]
 
-        if self.searched:
-            caption = "NO MATCHES"
-            headline = "Nothing in the catalog matches that plot."
-            subline = "Try fewer or more general words."
-        else:
-            caption = "START HERE"
-            headline = "Describe a plot, a character or a mood."
-            subline = "The engine reads titles, keywords, genres and overviews."
+        copy = {
+            "start": (
+                "START HERE",
+                "Describe a plot, a character or a mood.",
+                "The engine reads titles, keywords, genres and overviews.",
+            ),
+            "nomatch": (
+                "NO MATCHES",
+                "Nothing in the catalog matches that plot.",
+                "Try fewer or more general words.",
+            ),
+            "filler": (
+                "NO KEYWORDS",
+                "That query is all filler words.",
+                "Describe what happens, not just who or when.",
+            ),
+        }
+        caption, headline, subline = copy.get(self.phase, copy["start"])
 
         rows: list[list[tuple[str, int]]] = []
         row: list[tuple[str, int]] = []
@@ -1104,7 +1157,7 @@ class CineSearchApp(ctk.CTk):
     def _redraw(self) -> None:
         """Re-render the current results after a width change."""
         self._redraw_job = None
-        self._render(self.results)
+        self._render(self.results, animate=False)
 
     def _on_wheel(self, event: Any) -> str | None:
         """Scroll the list when the pointer is over it."""
