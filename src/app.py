@@ -2,17 +2,17 @@
 
 The window is a thin shell over :class:`src.rankers.SearchEngine`: it renders
 the query trace so the NLP pipeline is visible during the live demo and shows
-one card per ranked document with its score and per-field hit counts.
+one row per ranked document with its score and per-field hit counts.
 
-Visual language: near-black canvas, one warm accent, hairline borders, and a
-three-tier type ramp (semibold headings, regular body, mono for numbers and
-metadata). Result text fades in on a stagger unless the OS asks for reduced
-motion.
+Visual language follows the ZingyHook loader: near-black surfaces, hairline
+panels, one accent used only for state, mono metadata, and a drifting
+constellation behind the empty screen. Motion is the loader's ``LerpRate``
+model, not fixed durations.
 
 The result list is drawn as canvas items rather than widgets. Scrolling child
 windows on Windows tears: the list bit-blits or moves window surfaces while the
-children repaint separately, so cards flash blank boxes mid-scroll. One canvas
-has one window, so a scroll is a single atomic repaint.
+children repaint separately, so rows flash blank mid-scroll. One canvas has one
+window, so a scroll is a single atomic repaint.
 """
 
 from __future__ import annotations
@@ -30,25 +30,25 @@ import customtkinter as ctk
 from src.preprocessing import stem_tokens
 from src.rankers import SearchEngine
 
-# --- tokens ---------------------------------------------------------------
-BG = "#0A0B0D"
-SURFACE = "#111419"
-SURFACE_HI = "#1A1F27"
-HAIRLINE = "#262C36"
-TEXT = "#F5F7FA"
-TEXT_2 = "#B9C0CA"
-MUTED = "#7C8492"
-ACCENT = "#E7B24F"
-ACCENT_HI = "#F2C46B"
-ACCENT_DIM = "#33290F"
+# --- palette (IMDb) -------------------------------------------------------
+BG = "#0B0B0D"
+SURFACE = "#131316"
+SURFACE_HI = "#1B1B20"
+HAIRLINE = "#2A2A31"
+TEXT = "#FFFFFF"
+TEXT_2 = "#CFCFD6"
+MUTED = "#8A8A94"
+ACCENT = "#F5C518"
+INK = "#141414"
 
+# --- motion (ZingyHook loader tokens) -------------------------------------
 STAGGER_MS = 26
 FRAME_MS = 16
-CARD_GAP = 12
-WHEEL_PX = 60
-PAGE_FADE = 0.72  # page changes land at 72 % opacity and settle, per the brand guide
-LERP_RATE = 6.0  # the loader's colour/fill/opacity rate
-RISE_PX = 8  # modal entrance: 8 px rise
+WHEEL_PX = 46
+PAGE_FADE = 0.72  # page changes land at 72 % opacity and settle
+LERP_RATE = 6.0  # colour, fill and opacity
+CARET_RATE = 20.0  # indicators and carets
+RISE_PX = 8
 RISE_MS = 180
 
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
@@ -117,6 +117,52 @@ def field_breakdown(result: dict[str, Any]) -> str:
     return f"Matched: {matched}    Fields: {counts}"
 
 
+def mix(start: str, end: str, t: float) -> str:
+    """Blend two ``#rrggbb`` colours by ``t`` in ``[0, 1]``.
+
+    Args:
+        start: Colour at ``t == 0``.
+        end: Colour at ``t == 1``.
+        t: Blend position.
+
+    Returns:
+        Hex colour string.
+    """
+    pairs = zip(
+        (int(start[1:3], 16), int(start[3:5], 16), int(start[5:7], 16)),
+        (int(end[1:3], 16), int(end[3:5], 16), int(end[5:7], 16)),
+    )
+    return "#%02x%02x%02x" % tuple(round(a + (b - a) * t) for a, b in pairs)
+
+
+def ease_out(t: float) -> float:
+    """Decelerating easing curve for entrances."""
+    return 1 - (1 - t) ** 3
+
+
+def lerp_rate(value: float, target: float, dt: float, rate: float) -> float:
+    """Step ``value`` toward ``target`` the way the ZingyHook loader does.
+
+    The loader animates with a rate rather than a fixed duration:
+    ``value += (target - value) * min(1, dt * rate)``. Rate 6 is the house value
+    for colour, fill and opacity transitions (it settles in ~160 ms) and 20 is
+    reserved for carets and indicators.
+
+    Args:
+        value: Current value.
+        target: Value to approach.
+        dt: Seconds since the previous frame.
+        rate: Settling rate; higher is faster.
+
+    Returns:
+        The next value, snapped to ``target`` once close enough.
+    """
+    if dt <= 0:
+        return value
+    value += (target - value) * min(1.0, dt * rate)
+    return target if abs(target - value) < 0.0005 else value
+
+
 def rect_points(
     x1: float, y1: float, x2: float, y2: float, radius: float
 ) -> tuple[float, ...]:
@@ -169,9 +215,9 @@ _MEASURED: dict[tuple[str, str], int] = {}
 def measure(font: tkfont.Font, text: str) -> int:
     """Measure ``text`` in ``font``, cached per font resource.
 
-    Every string measurement is a Tcl round trip; laying out ten cards costs
-    ~500 of them, which is the bulk of a render. The same words repeat across
-    results, so a small cache pays for itself.
+    Every string measurement is a Tcl round trip; laying out ten rows costs
+    hundreds of them, which is the bulk of a render. The same words repeat
+    across results, so a small cache pays for itself.
 
     Args:
         font: Font to measure with.
@@ -212,50 +258,25 @@ def fit_text(text: str, font: tkfont.Font, width: int) -> str:
     return text[:low] + "\u2026"
 
 
-def mix(start: str, end: str, t: float) -> str:
-    """Blend two ``#rrggbb`` colours by ``t`` in ``[0, 1]``.
-
-    Args:
-        start: Colour at ``t == 0``.
-        end: Colour at ``t == 1``.
-        t: Blend position.
-
-    Returns:
-        Hex colour string.
-    """
-    pairs = zip(
-        (int(start[1:3], 16), int(start[3:5], 16), int(start[5:7], 16)),
-        (int(end[1:3], 16), int(end[3:5], 16), int(end[5:7], 16)),
-    )
-    return "#%02x%02x%02x" % tuple(round(a + (b - a) * t) for a, b in pairs)
+def tracked(text: str, font: tkfont.Font, extra: float = 1.1) -> int:
+    """Width of ``text`` with ``extra`` pixels added between letters."""
+    return sum(measure(font, char) for char in text) + extra * max(0, len(text) - 1)
 
 
-def ease_out(t: float) -> float:
-    """Decelerating easing curve for entrances."""
-    return 1 - (1 - t) ** 3
-
-
-def lerp_rate(value: float, target: float, dt: float, rate: float) -> float:
-    """Step ``value`` toward ``target`` the way the ZingyHook loader does.
-
-    The loader animates with a rate rather than a fixed duration:
-    ``value += (target - value) * min(1, dt * rate)``. Rate 6 is the house value
-    for colour, fill and opacity transitions (it settles in ~160 ms) and 20 is
-    reserved for carets.
-
-    Args:
-        value: Current value.
-        target: Value to approach.
-        dt: Seconds since the previous frame.
-        rate: Settling rate; higher is faster.
-
-    Returns:
-        The next value, snapped to ``target`` once close enough.
-    """
-    if dt <= 0:
-        return value
-    value += (target - value) * min(1.0, dt * rate)
-    return target if abs(target - value) < 0.0005 else value
+def draw_tracked(
+    canvas: tk.Canvas,
+    x: float,
+    y: float,
+    text: str,
+    font: tkfont.Font,
+    fill: str,
+    tags: tuple[str, ...] = (),
+    extra: float = 1.1,
+) -> None:
+    """Draw letter-spaced text one character at a time."""
+    for char in text:
+        canvas.create_text(x, y, text=char, anchor="w", font=font, fill=fill, tags=tags)
+        x += measure(font, char) + extra
 
 
 def reduced_motion() -> bool:
@@ -279,25 +300,24 @@ def reduced_motion() -> bool:
         return False
 
 
-class _Card:
-    """Draws one ranked result as canvas items and remembers its fade targets."""
+class _Row:
+    """Draws one ranked result as a hairline row inside the list panel."""
 
-    PAD = 18
-    X_DIV = 44
-    X_TEXT = 58
-    BADGE_H = 22
-    SCORE_COL = 100
-    RADIUS = 12
+    PAD = 20
+    META_W = 78
+    SCORE_W = 108
+    BADGE_H = 20
+    RADIUS = 6
 
     def __init__(
         self, canvas: tk.Canvas, fonts: dict[str, tkfont.Font], dim: bool = False
     ) -> None:
-        """Bind the card to a canvas.
+        """Bind the row to a canvas.
 
         Args:
             canvas: Canvas that owns the result list.
             fonts: ``tkfont.Font`` objects keyed by role.
-            dim: Draw text in the surface colour now, for the entrance fade.
+            dim: Draw text at the page-change opacity for the entrance fade.
         """
         self.canvas = canvas
         self.fonts = fonts
@@ -316,11 +336,7 @@ class _Card:
         start: str = SURFACE,
         width: int = 0,
     ) -> int:
-        """Draw a text item and register it for the fade.
-
-        Returns:
-            Canvas item id.
-        """
+        """Draw a text item and register it for the fade."""
         options: dict[str, Any] = {}
         if width:
             options["width"] = width
@@ -345,52 +361,45 @@ class _Card:
         wrap: int,
         wrap_full: int,
     ) -> int:
-        """Draw one card at ``top`` and return its height.
+        """Draw one row at ``top`` and return its height.
 
         Args:
-            top: Y coordinate of the card's top edge.
-            width: Card width in pixels.
+            top: Y coordinate of the row's top edge.
+            width: Row width in pixels.
             rank: 1-based position in the displayed list.
             result: Ranked result from ``SearchEngine.search``.
             wrap: Wrap width for the overview, which stops at the score column.
             wrap_full: Wrap width for the metadata line, which may use it all.
 
         Returns:
-            Height of the drawn card, excluding the gap to the next one.
+            Height of the drawn row.
         """
         canvas, fonts = self.canvas, self.fonts
         pad = self.PAD
+        x_text = pad + self.META_W
         x_right = width - pad
         y = top + pad
         title = result["title"]
+        self.tag = f"r{rank}-{top}"
 
-        body = round_rect(
-            canvas, 0, top, width, top + 10, self.RADIUS, fill=SURFACE, outline=HAIRLINE
-        )
-        self.tag = f"c{body}"
-        self._label(self.PAD, y, f"{rank:02d}", "nw", fonts["rank"], MUTED)
-        divider = canvas.create_line(self.X_DIV, y, self.X_DIV, y + 10, fill=HAIRLINE)
-
-        year_w = measure(fonts["year"], str(result["year"])) + 10
         title = fit_text(
-            title,
-            fonts["title"],
-            x_right - self.SCORE_COL - self.X_TEXT - year_w,
+            title, fonts["title"], x_right - self.SCORE_W - x_text
         )
-        self._label(self.X_TEXT, y, title, "nw", fonts["title"], TEXT)
-        year_x = self.X_TEXT + measure(fonts["title"], title) + 10
+        self._label(x_text, y - 1, title, "nw", fonts["title"], TEXT)
+
+        # Left column: rank above the year, the way the loader stacks row meta.
+        self._label(pad, y + 1, f"{rank:02d}", "nw", fonts["rank"], TEXT_2)
         self._label(
-            year_x,
-            y + fonts["title"].metrics("linespace") - fonts["year"].metrics("linespace"),
+            pad,
+            y + fonts["rank"].metrics("linespace") + 4,
             str(result["year"]),
             "nw",
-            fonts["year"],
+            fonts["rank"],
             MUTED,
         )
 
-        self._label(
-            x_right, y - 2, f"{result['score']:.4f}", "ne", fonts["score"], TEXT_2
-        )
+        score = f"{result['score']:.4f}"
+        self._label(x_right, y - 1, score, "ne", fonts["score"], TEXT_2)
         self._label(
             x_right,
             y + fonts["score"].metrics("linespace") - 2,
@@ -408,37 +417,37 @@ class _Card:
             ),
         ]
         badges += [(genre.upper(), MUTED) for genre in result["genres"][:3]]
-        badge_y = y + fonts["title"].metrics("linespace") + 8
-        badge_x = self.X_TEXT
-        limit = x_right - self.SCORE_COL
+        badge_y = y + fonts["title"].metrics("linespace") + 7
+        badge_x = x_text
+        limit = x_right - self.SCORE_W
         for text, color in badges:
-            badge_w = measure(fonts["tag"], text) + 16
+            badge_w = measure(fonts["tag"], text) + 18
             if badge_x + badge_w > limit:
                 break
+            edge = ACCENT if color is ACCENT else HAIRLINE
             round_rect(
                 canvas,
                 badge_x,
                 badge_y,
                 badge_x + badge_w,
                 badge_y + self.BADGE_H,
-                6,
-                fill=SURFACE_HI,
-                outline="",
+                4,
+                fill="",
+                outline=edge,
             )
             self._label(
-                badge_x + 8,
+                badge_x + 9,
                 badge_y + self.BADGE_H / 2,
                 text,
                 "w",
                 fonts["tag"],
                 color,
-                start=SURFACE_HI,
             )
             badge_x += badge_w + 6
 
         overview_y = badge_y + self.BADGE_H + 10
         overview_h = self._paragraph(
-            self.X_TEXT,
+            x_text,
             overview_y,
             snippet(result["overview"]),
             fonts["body"],
@@ -447,9 +456,9 @@ class _Card:
             result["matched_terms"],
         )
 
-        meta_y = overview_y + overview_h + 10
+        meta_y = overview_y + overview_h + 8
         meta = self._label(
-            self.X_TEXT,
+            x_text,
             meta_y,
             field_breakdown(result),
             "nw",
@@ -459,9 +468,10 @@ class _Card:
         )
         bottom = canvas.bbox(meta)[3] + pad
 
-        canvas.coords(body, *rect_points(0, top, width, bottom, self.RADIUS))
-        canvas.coords(divider, self.X_DIV, y, self.X_DIV, bottom - pad)
-        return bottom - top
+        canvas.create_line(
+            pad, bottom, width - pad, bottom, fill=HAIRLINE
+        )
+        return bottom - top + 1
 
     def _paragraph(
         self,
@@ -477,8 +487,7 @@ class _Card:
 
         Canvas text cannot be coloured inline, so the paragraph is laid out word
         by word and emitted as runs: consecutive words of the same colour share
-        one item. A 45-word overview becomes ~6 items instead of 45, which keeps
-        the whole list under the frame budget.
+        one item. A 45-word overview becomes ~6 items instead of 45.
 
         Returns:
             Height of the laid-out paragraph.
@@ -563,15 +572,10 @@ class _Scrollbar(tk.Canvas):
     only moves one rectangle.
     """
 
-    WIDTH = 6
+    WIDTH = 3
 
     def __init__(self, parent: Any, command: Any) -> None:
-        """Create the track and its thumb.
-
-        Args:
-            parent: Frame that holds the results area.
-            command: Callable invoked with ``("moveto", fraction)``.
-        """
+        """Create the track and its thumb."""
         super().__init__(
             parent,
             width=self.WIDTH,
@@ -602,9 +606,9 @@ class _Scrollbar(tk.Canvas):
         height = max(1, self.winfo_height())
         self.coords(
             self.thumb,
-            1,
+            0,
             round(self.first * height),
-            self.WIDTH - 1,
+            self.WIDTH,
             round(self.last * height),
         )
 
@@ -613,23 +617,85 @@ class _Scrollbar(tk.Canvas):
         self.command("moveto", min(max(event.y / height, 0.0), 1.0))
 
 
+class _Button(tk.Canvas):
+    """Loader-style primary button: hairline plate that fills with accent on hover."""
+
+    HEIGHT = 50
+    RADIUS = 2
+    RATE = LERP_RATE
+
+    def __init__(self, parent: Any, label: str, command: Any, font: tkfont.Font) -> None:
+        """Create the button.
+
+        Args:
+            parent: Frame that owns the button.
+            label: Uppercase label.
+            command: Called on click.
+            font: Letter-spaced label font.
+        """
+        super().__init__(
+            parent, height=self.HEIGHT, bg=BG, highlightthickness=0, bd=0,
+            cursor="hand2",
+        )
+        self.command = command
+        self.label = label
+        self.font = font
+        self.hover = 0.0
+        self.target = 0.0
+        self.job: str | None = None
+        self.bind("<Configure>", lambda _e: self._draw())
+        self.bind("<Enter>", lambda _e: self._animate(1.0))
+        self.bind("<Leave>", lambda _e: self._animate(0.0))
+        self.bind("<Button-1>", lambda _e: self.command())
+
+    def _draw(self) -> None:
+        canvas = self
+        canvas.delete("all")
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width <= 1:
+            return
+        level = self.hover
+        fill = mix(SURFACE_HI, ACCENT, level)
+        outline = mix(HAIRLINE, ACCENT, level)
+        text = mix(TEXT, INK, level)
+        round_rect(
+            canvas, 1, 1, width - 1, height - 1, self.RADIUS,
+            fill=fill, outline=outline,
+        )
+        tracked_width = tracked(self.label, self.font)
+        draw_tracked(
+            canvas,
+            (width - tracked_width) / 2,
+            height / 2,
+            self.label,
+            self.font,
+            text,
+        )
+
+    def _animate(self, target: float) -> None:
+        self.target = target
+        if self.job is None:
+            self.job = self.after(FRAME_MS, self._step)
+
+    def _step(self) -> None:
+        self.hover = lerp_rate(self.hover, self.target, FRAME_MS / 1000, self.RATE)
+        self._draw()
+        if self.hover != self.target:
+            self.job = self.after(FRAME_MS, self._step)
+        else:
+            self.job = None
+
+
 class _Constellation:
-    """The launcher's drifting particle field, drawn under the placeholder.
+    """The launcher's drifting particle field, drawn under the placeholder."""
 
-    Same algorithm as ``Ui::DrawConstellation`` in the loader: a seeded xorshift
-    places the dots, they travel at a fixed pixel rate, bounce off the edges, and
-    draw a line to any neighbour inside the link radius with an alpha falloff.
-    Tk has no alpha channel, so the alphas are pre-blended against the background.
-    """
-
-    COUNT = 22
+    COUNT = 30
     SPEED = 16.0
     LINK = 56.0
     NEAR = 22.0
-    DOT_ALPHA = 0.22
-    LINE_ALPHA = 0.34
+    DOT_ALPHA = 0.30
+    LINE_ALPHA = 0.30
     FRAME_MS = 66
-    BUCKETS = 3
 
     def __init__(self, canvas: tk.Canvas, motion: bool) -> None:
         """Create the field owner without drawing anything yet."""
@@ -647,7 +713,7 @@ class _Constellation:
         if self.job is not None and self.size == (width, height):
             return
         self.stop()
-        if not self.motion or width < 120 or height < 120:
+        if not self.motion or width < 160 or height < 120:
             return
         self.size = (width, height)
         state = 0x5EEDC0DE
@@ -672,24 +738,22 @@ class _Constellation:
         dot_color = mix(BG, ACCENT, self.DOT_ALPHA)
         self.dots = [
             self.canvas.create_oval(
-                x - 1.6, y - 1.6, x + 1.6, y + 1.6,
+                x - 1.4, y - 1.4, x + 1.4, y + 1.4,
                 fill=dot_color, outline="", tags=("sky",),
             )
             for x, y, _dx, _dy in self.parts
         ]
         self.tints = [
-            mix(BG, ACCENT, self.LINE_ALPHA * step / (self.BUCKETS - 1))
-            for step in range(self.BUCKETS)
+            mix(BG, ACCENT, self.LINE_ALPHA * (step / 2))
+            for step in range(3)
         ]
         self.lines = [
             self.canvas.create_line(
-                0, 0, 0, 0, fill=self.tints[-1],
-                tags=("sky",), state="hidden",
+                0, 0, 0, 0, fill=self.tints[1], tags=("sky",), state="hidden"
             )
             for _ in range(self.COUNT * 2)
         ]
         self.buckets = [-1] * len(self.lines)
-        self.canvas.tag_lower("sky")
         self.last = time.perf_counter()
         self.job = self.canvas.after(self.FRAME_MS, self._tick)
 
@@ -707,7 +771,7 @@ class _Constellation:
         self.last = now
         width, height = self.size
         step = self.SPEED * dt
-        radius = 1.6
+        radius = 1.4
         for part in self.parts:
             part[0] += part[2] * step
             part[1] += part[3] * step
@@ -744,9 +808,9 @@ class _Constellation:
             a, b = parts[i], parts[j]
             self.canvas.coords(item, a[0], a[1], b[0], b[1])
             if distance <= self.NEAR:
-                bucket = self.BUCKETS - 1
+                bucket = 2
             else:
-                bucket = int((1.0 - (distance - self.NEAR) / span) * (self.BUCKETS - 1))
+                bucket = int((1.0 - (distance - self.NEAR) / span) * 2)
             if bucket != self.buckets[index]:
                 self.canvas.itemconfigure(
                     item, fill=self.tints[bucket], state="normal"
@@ -756,7 +820,7 @@ class _Constellation:
 
 
 class CineSearchApp(ctk.CTk):
-    """Dark-mode search window: control bar, trace strip and result list."""
+    """Dark-mode search window: fields, pipeline strip and a result list."""
 
     def __init__(self, engine: SearchEngine | None = None) -> None:
         """Build the window and load the index.
@@ -774,8 +838,8 @@ class CineSearchApp(ctk.CTk):
         self._window_fade_in()
 
         self.title("CineSearch")
-        self.geometry("1040x820")
-        self.minsize(900, 620)
+        self.geometry("1200x900")
+        self.minsize(1000, 720)
         self.update_idletasks()
         self._dark_titlebar()
         self.bind("<Map>", lambda _e: self._dark_titlebar(), add="+")
@@ -787,41 +851,9 @@ class CineSearchApp(ctk.CTk):
         self._build_strip()
         self._build_results_header()
         self._build_results()
-
-    # --- construction -----------------------------------------------------
-    def _build_results(self) -> None:
-        """Add the results canvas and its scrollbar."""
-        area = tk.Frame(self, bg=BG)
-        area.grid(row=5, column=0, sticky="nsew", padx=(28, 12), pady=(0, 24))
-        area.grid_columnconfigure(0, weight=1)
-        area.grid_rowconfigure(0, weight=1)
-
-        self.canvas = tk.Canvas(
-            area, bg=BG, highlightthickness=0, bd=0, yscrollincrement=0
-        )
-        self.canvas.grid(row=0, column=0, sticky="nsew")
-        self.scrollbar = _Scrollbar(area, self.canvas.yview)
-        self.scrollbar.grid(row=0, column=1, sticky="ns", padx=(6, 0))
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-
-        self.results: list[dict[str, Any]] = []
-        self.arts: list[_Card] = []
-        self.sky = _Constellation(self.canvas, self.motion)
-        self._chips: dict[int, list[float]] = {}
-        self._chip_job: str | None = None
-        self.generation = 0
-        self.phase = "start"
-        self._canvas_w = 0
-        self._canvas_h = 0
-        self._first_layout = True
-        self._redraw_job: str | None = None
-        self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.bind_all("<MouseWheel>", self._on_wheel)
-        self.bind_all("<KeyPress-slash>", self._on_shortcut)
-        self.bind_all("<Escape>", self._on_escape)
-        self._render([])
         self.after(120, self.query.focus_set)
 
+    # --- construction -----------------------------------------------------
     def _dark_titlebar(self) -> None:
         """Ask Windows to paint the title bar dark so it matches the window."""
         try:
@@ -832,11 +864,9 @@ class CineSearchApp(ctk.CTk):
                 dwm.DwmSetWindowAttribute(
                     parent, attribute, ctypes.byref(value), ctypes.sizeof(value)
                 )
-            # Windows 11 also lets the colours be set directly; without this the
-            # caption text can stay dark on the dark bar.
             live = {
-                35: 0x000D0B0A,  # caption colour, #0A0B0D as COLORREF
-                36: 0x00FAF7F5,  # text colour, #F5F7FA as COLORREF
+                35: 0x000D0B0B,  # caption colour, #0B0B0D as COLORREF
+                36: 0x00FFFFFF,  # text colour
             }
             for attribute, colour in live.items():
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(  # type: ignore[attr-defined]
@@ -855,17 +885,18 @@ class CineSearchApp(ctk.CTk):
         mono = self._first(available, "Cascadia Mono", "Consolas", "Courier New")
         self.families = {"sans": sans, "semibold": semibold, "mono": mono}
         self.fonts = {
-            "title": tkfont.Font(self, family=semibold, size=17),
-            "rank": tkfont.Font(self, family=mono, size=13),
-            "year": tkfont.Font(self, family=mono, size=12),
-            "score": tkfont.Font(self, family=mono, size=14),
+            "display": tkfont.Font(self, family=semibold, size=32),
+            "title": tkfont.Font(self, family=semibold, size=18),
+            "rank": tkfont.Font(self, family=mono, size=12),
+            "score": tkfont.Font(self, family=mono, size=16),
             "caption": tkfont.Font(self, family=mono, size=9),
             "label": tkfont.Font(self, family=mono, size=10),
-            "body": tkfont.Font(self, family=sans, size=13),
-            "hint": tkfont.Font(self, family=sans, size=16),
+            "body": tkfont.Font(self, family=sans, size=14),
+            "hint": tkfont.Font(self, family=sans, size=17),
             "subhint": tkfont.Font(self, family=sans, size=12),
             "meta": tkfont.Font(self, family=mono, size=11),
             "tag": tkfont.Font(self, family=mono, size=10),
+            "button": tkfont.Font(self, family=semibold, size=12),
         }
 
     @staticmethod
@@ -877,7 +908,7 @@ class CineSearchApp(ctk.CTk):
         return candidates[-1]
 
     def _ctk_font(self, size: int, *, mono: bool = False, semibold: bool = False) -> ctk.CTkFont:
-        """Build a CTk font for chrome widgets (entries, buttons, menus)."""
+        """Build a CTk font for chrome widgets (entries, menus)."""
         family = self.families["mono" if mono else ("semibold" if semibold else "sans")]
         return ctk.CTkFont(family=family, size=size)
 
@@ -891,23 +922,22 @@ class CineSearchApp(ctk.CTk):
         )
 
     def _build_header(self) -> None:
-        """Add the wordmark, subtitle and latency readout."""
+        """Add the wordmark and the latency readout."""
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=28, pady=(24, 0))
+        header.grid(row=0, column=0, sticky="ew", padx=32, pady=(26, 0))
         header.grid_columnconfigure(0, weight=1)
 
         brand = ctk.CTkFrame(header, fg_color="transparent")
         brand.grid(row=0, column=0, sticky="w")
-        self._caption(brand, "Offline IR search").pack(anchor="w")
         ctk.CTkLabel(
             brand,
             text="CineSearch",
-            font=self._ctk_font(26, semibold=True),
+            font=self._ctk_font(32, semibold=True),
             text_color=TEXT,
-        ).pack(anchor="w", pady=(2, 0))
+        ).pack(anchor="w")
         ctk.CTkLabel(
             brand,
-            text="1,999 Hollywood and Egyptian titles \u00b7 BM25 and TF-IDF cosine",
+            text="1,999 Hollywood and Egyptian titles",
             font=self._ctk_font(12),
             text_color=MUTED,
         ).pack(anchor="w", pady=(4, 0))
@@ -915,88 +945,109 @@ class CineSearchApp(ctk.CTk):
         readout = ctk.CTkFrame(header, fg_color="transparent")
         readout.grid(row=0, column=1, sticky="ne")
         self.latency = ctk.CTkLabel(
-            readout, text="\u2014", font=self._ctk_font(22, mono=True), text_color=MUTED
+            readout, text="\u2014", font=self._ctk_font(24, mono=True), text_color=MUTED
         )
         self.latency.pack(anchor="e")
         self._caption(readout, "Search ms").pack(anchor="e")
 
     def _build_search_bar(self) -> None:
-        """Add the plot entry, Enter binding and Search button."""
+        """Add the plot entry, Enter binding, focus indicator and launch button."""
         bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.grid(row=1, column=0, sticky="ew", padx=28, pady=(22, 0))
+        bar.grid(row=1, column=0, sticky="ew", padx=32, pady=(26, 0))
         bar.grid_columnconfigure(0, weight=1)
+
         self.query = ctk.CTkEntry(
             bar,
-            height=46,
-            corner_radius=10,
+            height=50,
+            corner_radius=4,
             border_width=1,
             border_color=HAIRLINE,
             fg_color=SURFACE,
             text_color=TEXT,
             placeholder_text_color=MUTED,
-            font=self._ctk_font(14),
+            font=self._ctk_font(15),
             placeholder_text="Describe a movie or series plot\u2026",
         )
-        self.query.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self.query.grid(row=0, column=0, sticky="ew", padx=(0, 12))
         self.query.bind("<Return>", self._on_search)
-        self.query.bind("<FocusIn>", lambda _e: self.query.configure(border_color=ACCENT))
-        self.query.bind("<FocusOut>", lambda _e: self.query.configure(border_color=HAIRLINE))
+        self.query.bind("<FocusIn>", lambda _e: self._focus_line(True))
+        self.query.bind("<FocusOut>", lambda _e: self._focus_line(False))
         self._wire_placeholder()
-        ctk.CTkButton(
-            bar,
-            text="Search",
-            width=118,
-            height=46,
-            corner_radius=10,
-            fg_color=ACCENT,
-            hover_color=ACCENT_HI,
-            text_color="#14100A",
-            font=self._ctk_font(14, semibold=True),
-            command=self._on_search,
-        ).grid(row=0, column=1)
+
+        self.launch = _Button(
+            bar, "SEARCH", self._on_search, self.fonts["button"]
+        )
+        self.launch.grid(row=0, column=1, sticky="ns", ipady=0)
+        self.launch.configure(width=170)
+
+        self.indicator = tk.Canvas(
+            bar, height=2, bg=BG, highlightthickness=0, bd=0
+        )
+        self.indicator.grid(row=1, column=0, sticky="ew", padx=(2, 14), pady=(3, 0))
+        self._indicator_level = 0.0
+        self._indicator_target = 0.0
+        self._indicator_job: str | None = None
+        self.indicator.bind("<Configure>", lambda _e: self._draw_indicator())
 
     def _build_controls(self) -> None:
         """Add the model, experiment-setup and region selectors."""
         controls = ctk.CTkFrame(self, fg_color="transparent")
-        controls.grid(row=2, column=0, sticky="ew", padx=28, pady=(16, 0))
+        controls.grid(row=2, column=0, sticky="ew", padx=32, pady=(20, 0))
         self.model_var = ctk.StringVar(value="BM25")
         self.setup_var = ctk.StringVar(value=SETUPS[0])
         self.region_var = ctk.StringVar(value=REGIONS[0])
+        self.menus: list[Any] = []
         groups = (
-            ("Model", self.model_var, list(MODELS), 150),
-            ("Experiment setup", self.setup_var, list(SETUPS), 300),
-            ("Region", self.region_var, list(REGIONS), 160),
+            ("Model", self.model_var, list(MODELS), 160),
+            ("Experiment setup", self.setup_var, list(SETUPS), 320),
+            ("Region", self.region_var, list(REGIONS), 170),
         )
         for index, (label, variable, values, width) in enumerate(groups):
             group = ctk.CTkFrame(controls, fg_color="transparent")
-            group.grid(row=0, column=index, sticky="w", padx=(0 if index == 0 else 22, 0))
-            self._caption(group, label).pack(anchor="w", pady=(0, 6))
-            ctk.CTkOptionMenu(
+            group.grid(row=0, column=index, sticky="w", padx=(0 if index == 0 else 26, 0))
+            self._caption(group, label).pack(anchor="w", pady=(0, 7))
+            menu = ctk.CTkOptionMenu(
                 group,
                 variable=variable,
                 values=values,
                 width=width,
-                height=34,
-                corner_radius=8,
+                height=36,
+                corner_radius=4,
                 fg_color=SURFACE,
                 button_color=SURFACE_HI,
                 button_hover_color=HAIRLINE,
                 text_color=TEXT,
-                dropdown_fg_color=SURFACE_HI,
-                dropdown_hover_color=HAIRLINE,
+                dropdown_fg_color=SURFACE,
+                dropdown_hover_color=SURFACE_HI,
                 dropdown_text_color=TEXT,
-                font=self._ctk_font(12),
-                dropdown_font=self._ctk_font(12),
+                font=self._ctk_font(13),
+                dropdown_font=self._ctk_font(13),
                 anchor="w",
                 command=self._on_control_change,
-            ).pack(anchor="w")
+            )
+            menu.pack(anchor="w")
+            self._style_dropdown(menu)
+            self.menus.append(menu)
+
+    def _style_dropdown(self, menu: Any) -> None:
+        """Strip the native white menu border CTk leaves on the dropdown."""
+        try:
+            popup = menu._dropdown_menu
+
+            def flatten() -> None:
+                popup.configure(
+                    borderwidth=0, activeborderwidth=0, relief="flat"
+                )
+
+            popup._configure_menu_for_platforms = flatten
+            flatten()
+        except AttributeError:
+            pass
 
     def _build_strip(self) -> None:
         """Add the preprocessing transparency strip."""
-        self.strip = tk.Canvas(
-            self, height=44, bg=BG, highlightthickness=0, bd=0
-        )
-        self.strip.grid(row=3, column=0, sticky="ew", padx=28, pady=(16, 0))
+        self.strip = tk.Canvas(self, height=44, bg=BG, highlightthickness=0, bd=0)
+        self.strip.grid(row=3, column=0, sticky="ew", padx=32, pady=(18, 0))
         self._strip_trace = ("", "", "")
         self.strip.bind("<Configure>", lambda _e: self._draw_strip())
 
@@ -1007,7 +1058,7 @@ class CineSearchApp(ctk.CTk):
         width, height = canvas.winfo_width(), canvas.winfo_height()
         if width <= 1:
             return
-        round_rect(canvas, 0, 0, width, height, 10, fill=SURFACE, outline="")
+        round_rect(canvas, 0, 0, width, height, 6, fill=SURFACE, outline=HAIRLINE)
         label_font, text_font = self.fonts["label"], self.fonts["meta"]
         tokens, stems, expanded = self._strip_trace
         stems = "no content words" if stems in ("", "\u2014") else stems
@@ -1049,15 +1100,17 @@ class CineSearchApp(ctk.CTk):
             )
         else:
             # Keep the expansion visible; it is the shortest and the one that
-            # proves whether synonyms were applied. Only truncate the two long
-            # segments, and drop the expansion only if nothing sensible is left.
+            # proves whether synonyms were applied.
             reserve = min(full_expanded, max(0, room // 3))
             space = room - arrow_w * 2 - reserve
             if space < 90:
                 reserve, space = 0, room - arrow_w
                 tail: tuple[tuple[str, str, int], ...] = ()
             else:
-                tail = ((dot, MUTED, gap), (fit_text(expanded_text, text_font, reserve), MUTED, 0))
+                tail = (
+                    (dot, MUTED, gap),
+                    (fit_text(expanded_text, text_font, reserve), MUTED, 0),
+                )
             shown_tokens = fit_text(tokens, text_font, int(space * 0.55))
             shown_stems = fit_text(
                 stems,
@@ -1079,13 +1132,45 @@ class CineSearchApp(ctk.CTk):
     def _build_results_header(self) -> None:
         """Add the results heading and the live result count."""
         row = ctk.CTkFrame(self, fg_color="transparent")
-        row.grid(row=4, column=0, sticky="ew", padx=28, pady=(22, 10))
+        row.grid(row=4, column=0, sticky="ew", padx=32, pady=(22, 10))
         row.grid_columnconfigure(0, weight=1)
         self._caption(row, "Ranked results", TEXT_2).grid(row=0, column=0, sticky="w")
         self.count = ctk.CTkLabel(
             row, text="", font=self._ctk_font(11, mono=True), text_color=MUTED
         )
         self.count.grid(row=0, column=1, sticky="e")
+
+    def _build_results(self) -> None:
+        """Add the results canvas and its scrollbar."""
+        area = tk.Frame(self, bg=BG)
+        area.grid(row=5, column=0, sticky="nsew", padx=(32, 14), pady=(0, 26))
+        area.grid_columnconfigure(0, weight=1)
+        area.grid_rowconfigure(0, weight=1)
+
+        self.canvas = tk.Canvas(
+            area, bg=BG, highlightthickness=0, bd=0, yscrollincrement=0
+        )
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.scrollbar = _Scrollbar(area, self.canvas.yview)
+        self.scrollbar.grid(row=0, column=1, sticky="ns", padx=(8, 0))
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self.results: list[dict[str, Any]] = []
+        self.arts: list[_Row] = []
+        self.sky = _Constellation(self.canvas, self.motion)
+        self._chips: dict[int, list[float]] = {}
+        self._chip_job: str | None = None
+        self.generation = 0
+        self.phase = "start"
+        self._canvas_w = 0
+        self._canvas_h = 0
+        self._first_layout = True
+        self._redraw_job: str | None = None
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.bind_all("<MouseWheel>", self._on_wheel)
+        self.bind_all("<KeyPress-slash>", self._on_shortcut)
+        self.bind_all("<Escape>", self._on_escape)
+        self._render([])
 
     # --- behaviour --------------------------------------------------------
     def _wire_placeholder(self) -> None:
@@ -1122,6 +1207,38 @@ class CineSearchApp(ctk.CTk):
             self.query._deactivate_placeholder()
         except AttributeError:
             pass
+
+    def _focus_line(self, on: bool) -> None:
+        """Grow or retract the accent indicator under the field."""
+        self.query.configure(border_color=HAIRLINE)
+        self._indicator_target = 1.0 if on else 0.0
+        if self._indicator_job is None:
+            self._indicator_job = self.after(FRAME_MS, self._step_indicator)
+
+    def _step_indicator(self) -> None:
+        self._indicator_level = lerp_rate(
+            self._indicator_level,
+            self._indicator_target,
+            FRAME_MS / 1000,
+            CARET_RATE,
+        )
+        self._draw_indicator()
+        if self._indicator_level != self._indicator_target:
+            self._indicator_job = self.after(FRAME_MS, self._step_indicator)
+        else:
+            self._indicator_job = None
+
+    def _draw_indicator(self) -> None:
+        canvas = self.indicator
+        canvas.delete("all")
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width <= 1 or self._indicator_level <= 0.001:
+            return
+        span = width * self._indicator_level
+        x1 = (width - span) / 2
+        canvas.create_line(
+            x1, height / 2 + 0.5, x1 + span, height / 2 + 0.5, fill=ACCENT, width=2
+        )
 
     def _on_control_change(self, _value: str | None = None) -> None:
         """Re-run the current query when a selector changes."""
@@ -1178,12 +1295,7 @@ class CineSearchApp(ctk.CTk):
         return "break"
 
     def _render(self, results: list[dict[str, Any]], animate: bool = True) -> None:
-        """Draw the ranked results onto the canvas and start the reveal.
-
-        Args:
-            results: Ranked results to draw; empty shows the placeholder.
-            animate: Whether to play the staggered entrance fade.
-        """
+        """Draw the result list onto the canvas and start the reveal."""
         self.results = results
         self.canvas.delete("all")
         self._chips.clear()
@@ -1193,8 +1305,9 @@ class CineSearchApp(ctk.CTk):
         self._canvas_h = self.canvas.winfo_height()
         width = max(320, self._canvas_w)
         if not results:
-            self._draw_placeholder()
+            self._draw_backdrop(width, self._canvas_h)
             self.sky.start(width, self._canvas_h)
+            self._draw_placeholder()
             self.canvas.configure(scrollregion=(0, 0, width, max(1, self._canvas_h)))
             self.canvas.yview_moveto(0)
             self._sync_scroll()
@@ -1203,24 +1316,57 @@ class CineSearchApp(ctk.CTk):
             return
 
         self.sky.stop()
-
-        wrap = max(200, width - _Card.X_TEXT - _Card.PAD - _Card.SCORE_COL)
-        wrap_full = max(200, width - _Card.X_TEXT - _Card.PAD)
+        panel_top = 0
+        wrap = max(200, width - _Row.META_W - _Row.PAD * 2 - _Row.SCORE_W)
+        wrap_full = max(200, width - _Row.META_W - _Row.PAD * 2)
 
         y = 0
         self.arts = []
         reveal = self.motion and animate
         for index, result in enumerate(results):
-            art = _Card(self.canvas, self.fonts, dim=reveal)
-            y += art.draw(y, width, index + 1, result, wrap, wrap_full) + CARD_GAP
+            art = _Row(self.canvas, self.fonts, dim=reveal)
+            y += art.draw(y, width, index + 1, result, wrap, wrap_full)
             self.arts.append(art)
             if reveal:
                 self.after(
                     index * STAGGER_MS, lambda a=art, g=generation: self._fade(a, g)
                 )
-        self.canvas.configure(scrollregion=self.canvas.bbox("all") or (0, 0, width, 1))
+        panel = round_rect(
+            self.canvas, 0, panel_top, width, max(y, 8),
+            _Row.RADIUS, fill=SURFACE, outline=HAIRLINE,
+        )
+        self.canvas.tag_lower(panel)
+        edge = self.canvas.create_line(
+            1, 14, 1, 14, fill=ACCENT, width=2
+        )
+        self.canvas.coords(edge, 1, 14, 1, min(132, y - 14))
+        self.canvas.configure(scrollregion=(0, 0, width, max(y, 1)))
         self.canvas.yview_moveto(0)
         self._sync_scroll()
+
+    def _draw_backdrop(self, width: float, height: float) -> None:
+        """Paint the soft fog and light pools the loader has behind its shell.
+
+        Tk has no alpha, so each pool is a stack of concentric filled ovals
+        whose colour steps from the background to the tint. Enough steps keep
+        the bands under a couple of RGB levels, which reads as a gradient.
+        """
+        canvas = self.canvas
+        glows = (
+            (width * 0.68, height * 0.18, 760, "#4A3A0E", 0.55),
+            (width * 0.12, height * 0.92, 700, "#101A2A", 0.75),
+            (width * 0.52, height * 0.58, 900, "#1A1410", 0.4),
+        )
+        for cx, cy, radius, tint, strength in glows:
+            steps = 56
+            for step in range(steps):
+                t = step / (steps - 1)
+                r = radius * (1 - t)
+                colour = mix(BG, tint, strength * (t ** 1.8))
+                canvas.create_oval(
+                    cx - r, cy - r * 0.7, cx + r, cy + r * 0.7,
+                    fill=colour, outline="", tags=("fog",),
+                )
 
     def _draw_placeholder(self) -> None:
         """Draw the start state, or the no-match state, with example queries."""
@@ -1255,7 +1401,7 @@ class CineSearchApp(ctk.CTk):
         row: list[tuple[str, int]] = []
         used = 0
         for text in EXAMPLES:
-            chip_w = measure(chip_font, text) + 28
+            chip_w = measure(chip_font, text) + 30
             if row and used + chip_w + 10 > width - 80:
                 rows.append(row)
                 row, used = [], 0
@@ -1271,24 +1417,25 @@ class CineSearchApp(ctk.CTk):
             + hint_font.metrics("linespace")
             + 6
             + sub_font.metrics("linespace")
-            + 22
+            + 24
             + len(rows) * (chip_h + chip_gap)
         )
         y = max(24, (height - block) // 2)
         middle = width / 2
 
-        canvas.create_text(
-            middle, y, text=caption, anchor="n", font=caption_font, fill=ACCENT
+        tracked_width = tracked(caption, caption_font)
+        draw_tracked(
+            canvas, middle - tracked_width / 2, y + 6, caption, caption_font, ACCENT
         )
         y += caption_font.metrics("linespace") + 10
         canvas.create_text(
-            middle, y, text=headline, anchor="n", font=hint_font, fill=TEXT_2
+            middle, y, text=headline, anchor="n", font=hint_font, fill=TEXT
         )
         y += hint_font.metrics("linespace") + 6
         canvas.create_text(
             middle, y, text=subline, anchor="n", font=sub_font, fill=MUTED
         )
-        y += sub_font.metrics("linespace") + 22
+        y += sub_font.metrics("linespace") + 24
 
         for index, chips in enumerate(rows):
             row_w = sum(chip_w for _text, chip_w in chips) + 10 * (len(chips) - 1)
@@ -1296,8 +1443,8 @@ class CineSearchApp(ctk.CTk):
             for text, chip_w in chips:
                 tag = f"example{index}-{text}"
                 chip = round_rect(
-                    canvas, x, y, x + chip_w, y + chip_h, 8,
-                    fill=SURFACE_HI, outline="", tags=(tag,),
+                    canvas, x, y, x + chip_w, y + chip_h, 5,
+                    fill="", outline=HAIRLINE, tags=(tag,),
                 )
                 canvas.create_text(
                     x + chip_w / 2,
@@ -1320,7 +1467,7 @@ class CineSearchApp(ctk.CTk):
             y += chip_h + chip_gap
 
     def _chip_hover(self, item: int, hovered: bool) -> None:
-        """Lerp an example chip's fill at the loader's hover rate."""
+        """Lerp an example chip's outline at the loader's hover rate."""
         self.canvas.configure(cursor="hand2" if hovered else "")
         value = self._chips.get(item, [0.0])[0]
         self._chips[item] = [value, 1.0 if hovered else 0.0]
@@ -1334,7 +1481,7 @@ class CineSearchApp(ctk.CTk):
         for item, (value, target) in self._chips.items():
             value = lerp_rate(value, target, FRAME_MS / 1000, LERP_RATE)
             try:
-                self.canvas.itemconfigure(item, fill=mix(SURFACE_HI, HAIRLINE, value))
+                self.canvas.itemconfigure(item, outline=mix(HAIRLINE, ACCENT, value))
             except tk.TclError:  # item went away with a redraw
                 continue
             if value != target:
@@ -1349,43 +1496,15 @@ class CineSearchApp(ctk.CTk):
         self.query.insert(0, text)
         self._on_search()
 
-    def _fade(self, art: _Card, generation: int) -> None:
-        """Settle one card's text from the page-change opacity to full.
-
-        The loader does not run fixed-duration entrances: it steps opacity with
-        ``LerpRate(value, target, dt, 6)``, so this is the same curve rather than
-        an eased ramp.
-
-        Args:
-            art: Card to animate.
-            generation: Render id; a newer render cancels this fade.
-
-        Returns:
-            None.
-        """
-        level = [PAGE_FADE]
-        last = [time.perf_counter()]
-
-        def step() -> None:
-            if generation != self.generation:
-                return
-            now = time.perf_counter()
-            dt = now - last[0]
-            last[0] = now
-            level[0] = lerp_rate(level[0], 1.0, dt, LERP_RATE)
-            art.step_fade(level[0])
-            if level[0] < 1.0:
-                self.after(FRAME_MS, step)
-
-        step()
-
     def _reveal_placeholder(self) -> None:
         """Rise and settle the placeholder the way the loader opens a modal."""
         if not self.motion:
             return
         canvas = self.canvas
         items = [
-            item for item in canvas.find_all() if "sky" not in canvas.gettags(item)
+            item
+            for item in canvas.find_all()
+            if "sky" not in canvas.gettags(item) and "fog" not in canvas.gettags(item)
         ]
         if not items:
             return
@@ -1403,9 +1522,40 @@ class CineSearchApp(ctk.CTk):
             canvas.move("ph", 0, target - offset[0])
             offset[0] = target
             level = PAGE_FADE + (1.0 - PAGE_FADE) * eased
-            for item, final in finals:
+            for item, final in faded:
                 canvas.itemconfigure(item, fill=mix(SURFACE, final, level))
             if progress < 1.0:
+                self.after(FRAME_MS, step)
+
+        faded = [(item, final) for item, final in finals if final]
+        step()
+
+    def _fade(self, art: _Row, generation: int) -> None:
+        """Settle one row from the page-change opacity to full.
+
+        The loader does not run fixed-duration entrances: it steps opacity with
+        ``LerpRate(value, target, dt, 6)``, so this is the same curve rather than
+        an eased ramp.
+
+        Args:
+            art: Row to animate.
+            generation: Render id; a newer render cancels this fade.
+
+        Returns:
+            None.
+        """
+        level = [PAGE_FADE]
+        last = [time.perf_counter()]
+
+        def step() -> None:
+            if generation != self.generation:
+                return
+            now = time.perf_counter()
+            dt = now - last[0]
+            last[0] = now
+            level[0] = lerp_rate(level[0], 1.0, dt, LERP_RATE)
+            art.step_fade(level[0])
+            if level[0] < 1.0:
                 self.after(FRAME_MS, step)
 
         step()
@@ -1428,9 +1578,8 @@ class CineSearchApp(ctk.CTk):
             self._render([], animate=True)
             return
         if event.width == self._canvas_w:
-            if not self.results:
-                self._draw_placeholder()
-                self._sync_scroll()
+            if not self.results and self._redraw_job is None:
+                self._redraw_job = self.after(80, self._redraw)
             return
         self._canvas_w = event.width
         if self._redraw_job is not None:
