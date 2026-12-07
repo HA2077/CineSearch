@@ -6,11 +6,13 @@ one card per ranked document with its score and per-field hit counts.
 
 Visual language: near-black canvas, one warm accent, hairline borders, and a
 three-tier type ramp (semibold headings, regular body, mono for numbers and
-metadata). Result cards are built once and reused, and text fades in on a
-stagger unless the OS asks for reduced motion.
+metadata). Result text fades in on a stagger unless the OS asks for reduced
+motion.
 
-Card text uses plain ``tk`` labels: they render identically to ``CTkLabel`` on a
-solid surface but construct ~12x faster, which keeps a search under 100 ms.
+The result list is drawn as canvas items rather than widgets. Scrolling child
+windows on Windows tears: the list bit-blits or moves window surfaces while the
+children repaint separately, so cards flash blank boxes mid-scroll. One canvas
+has one window, so a scroll is a single atomic repaint.
 """
 
 from __future__ import annotations
@@ -41,6 +43,8 @@ ACCENT_DIM = "#33290F"
 MOTION_MS = 190
 STAGGER_MS = 26
 FRAME_MS = 16
+CARD_GAP = 12
+WHEEL_PX = 60
 
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
 SETUPS = (
@@ -148,150 +152,242 @@ def reduced_motion() -> bool:
 
 
 class _Card:
-    """One ranked result, built once and refilled on every search."""
+    """Draws one ranked result as canvas items and remembers its fade targets."""
 
-    def __init__(self, parent: Any, fonts: dict[str, tuple[str, int]]) -> None:
-        """Create the empty card widgets.
+    PAD = 18
+    X_DIV = 50
+    X_TEXT = 66
+    BADGE_H = 22
+    SCORE_COL = 100
+
+    def __init__(
+        self, canvas: tk.Canvas, fonts: dict[str, tkfont.Font], dim: bool = False
+    ) -> None:
+        """Bind the card to a canvas.
 
         Args:
-            parent: Scrollable frame that owns the card.
-            fonts: Font tuples keyed by role.
-
-        Returns:
-            None.
+            canvas: Canvas that owns the result list.
+            fonts: ``tkfont.Font`` objects keyed by role.
+            dim: Draw text in the surface colour now, for the entrance fade.
         """
+        self.canvas = canvas
         self.fonts = fonts
-        self.fade: list[tuple[tk.Label, str, str]] = []
-        self.shell = tk.Frame(
-            parent,
-            bg=SURFACE,
-            highlightbackground=HAIRLINE,
-            highlightthickness=1,
-            bd=0,
-        )
-        self.shell.grid_columnconfigure(2, weight=1)
-
-        self.rank = self._label(self.shell, MUTED, "rank", width=3)
-        self.rank.grid(row=0, column=0, rowspan=3, padx=(18, 12), pady=18, sticky="n")
-        tk.Frame(self.shell, bg=HAIRLINE, width=1).grid(
-            row=0, column=1, rowspan=3, sticky="ns", pady=16
-        )
-
-        heading = tk.Frame(self.shell, bg=SURFACE)
-        heading.grid(row=0, column=2, sticky="w", padx=(16, 0), pady=(16, 0))
-        self.title = self._label(heading, TEXT, "title")
-        self.title.pack(side="left")
-        self.year = self._label(heading, MUTED, "year")
-        self.year.pack(side="left", padx=(10, 0), pady=(3, 0))
-
-        score_box = tk.Frame(self.shell, bg=SURFACE)
-        score_box.grid(row=0, column=3, sticky="ne", padx=(12, 18), pady=(14, 0))
-        self.score = self._label(score_box, TEXT_2, "score")
-        self.score.pack(anchor="e")
-        self.score_caption = self._label(score_box, MUTED, "caption", text="SCORE")
-        self.score_caption.pack(anchor="e")
-
-        self.badges = tk.Frame(self.shell, bg=SURFACE)
-        self.badges.grid(
-            row=1, column=2, columnspan=2, sticky="w", padx=(16, 18), pady=(8, 0)
-        )
-        self.tags = [self._tag(self.badges) for _ in range(5)]
-
-        self.overview = self._label(self.shell, TEXT_2, "body")
-        self.overview.grid(
-            row=2, column=2, columnspan=2, sticky="ew", padx=(16, 18), pady=(10, 0)
-        )
-        self.breakdown = self._label(self.shell, MUTED, "meta")
-        self.breakdown.grid(
-            row=3, column=2, columnspan=2, sticky="ew", padx=(16, 18), pady=(10, 16)
-        )
-        self.base_fade = list(self.fade)
+        self.dim = dim
+        self.fade: list[tuple[int, str, str]] = []
 
     def _label(
         self,
-        parent: Any,
-        color: str,
-        role: str,
-        text: str = "",
-        width: int | None = None,
-    ) -> tk.Label:
-        """Create a card label in ``color`` and register it for the fade."""
-        label = tk.Label(
-            parent,
-            text=text,
-            bg=SURFACE,
-            fg=color,
-            font=self.fonts[role],
-            anchor="w",
-            justify="left",
-            width=width,
-            bd=0,
-            padx=0,
-            pady=0,
-        )
-        self.fade.append((label, SURFACE, color))
-        return label
-
-    def _tag(self, parent: Any) -> tk.Label:
-        """Create one reusable metadata tag."""
-        return tk.Label(
-            parent,
-            text="",
-            bg=SURFACE_HI,
-            fg=TEXT_2,
-            font=self.fonts["tag"],
-            bd=0,
-            padx=8,
-            pady=3,
-        )
-
-    def show(self, rank: int, result: dict[str, Any], wrap: int) -> None:
-        """Fill the card with one ranked result.
-
-        Args:
-            rank: 1-based position in the displayed list.
-            result: Ranked result from ``SearchEngine.search``.
-            wrap: Wrap width for the text column.
+        x: float,
+        y: float,
+        text: str,
+        anchor: str,
+        font: tkfont.Font,
+        final: str,
+        start: str = SURFACE,
+        width: int = 0,
+    ) -> int:
+        """Draw a text item and register it for the fade.
 
         Returns:
-            None.
+            Canvas item id.
         """
-        self.rank.configure(text=f"{rank:02d}")
-        self.title.configure(text=result["title"])
-        self.year.configure(text=str(result["year"]))
-        self.score.configure(text=f"{result['score']:.4f}")
-        self.overview.configure(text=snippet(result["overview"]), wraplength=wrap)
-        self.breakdown.configure(text=field_breakdown(result), wraplength=wrap)
+        options: dict[str, Any] = {}
+        if width:
+            options["width"] = width
+        item = self.canvas.create_text(
+            x,
+            y,
+            text=text,
+            anchor=anchor,
+            font=font,
+            fill=start if self.dim else final,
+            **options,
+        )
+        self.fade.append((item, start, final))
+        return item
+
+    def draw(
+        self,
+        top: int,
+        width: int,
+        rank: int,
+        result: dict[str, Any],
+        wrap: int,
+        wrap_full: int,
+    ) -> int:
+        """Draw one card at ``top`` and return its height.
+
+        Args:
+            top: Y coordinate of the card's top edge.
+            width: Card width in pixels.
+            rank: 1-based position in the displayed list.
+            result: Ranked result from ``SearchEngine.search``.
+            wrap: Wrap width for the overview, which stops at the score column.
+            wrap_full: Wrap width for the metadata line, which may use it all.
+
+        Returns:
+            Height of the drawn card, excluding the gap to the next one.
+        """
+        canvas, fonts = self.canvas, self.fonts
+        pad = self.PAD
+        x_right = width - pad
+        y = top + pad
+
+        body = canvas.create_rectangle(
+            0.5, top + 0.5, width - 0.5, top + 10, fill=SURFACE, outline=HAIRLINE
+        )
+        self._label(self.PAD, y, f"{rank:02d}", "nw", fonts["rank"], MUTED)
+        divider = canvas.create_line(
+            self.X_DIV, y, self.X_DIV, y + 10, fill=HAIRLINE
+        )
+
+        self._label(self.X_TEXT, y, result["title"], "nw", fonts["title"], TEXT)
+        year_x = self.X_TEXT + fonts["title"].measure(result["title"]) + 10
+        self._label(
+            year_x,
+            y + fonts["title"].metrics("linespace") - fonts["year"].metrics("linespace"),
+            str(result["year"]),
+            "nw",
+            fonts["year"],
+            MUTED,
+        )
+
+        self._label(
+            x_right, y - 2, f"{result['score']:.4f}", "ne", fonts["score"], TEXT_2
+        )
+        self._label(
+            x_right,
+            y + fonts["score"].metrics("linespace") - 2,
+            "SCORE",
+            "ne",
+            fonts["caption"],
+            MUTED,
+        )
 
         badges = [
             (result["type"].upper(), TEXT_2),
-            (result["region"].upper(), ACCENT if result["region"] == "Egyptian" else TEXT_2),
+            (
+                result["region"].upper(),
+                ACCENT if result["region"] == "Egyptian" else TEXT_2,
+            ),
         ]
         badges += [(genre.upper(), MUTED) for genre in result["genres"][:3]]
-        for tag, (text, color) in zip(self.tags, badges):
-            tag.configure(text=text, fg=color)
-            tag.pack(side="left", padx=(0, 6))
-        for tag in self.tags[len(badges):]:
-            tag.pack_forget()
+        badge_y = y + fonts["title"].metrics("linespace") + 8
+        badge_x = self.X_TEXT
+        limit = x_right - self.SCORE_COL
+        for text, color in badges:
+            badge_w = fonts["tag"].measure(text) + 16
+            if badge_x + badge_w > limit:
+                break
+            canvas.create_rectangle(
+                badge_x, badge_y, badge_x + badge_w, badge_y + self.BADGE_H,
+                fill=SURFACE_HI, outline="",
+            )
+            self._label(
+                badge_x + 8,
+                badge_y + self.BADGE_H / 2,
+                text,
+                "w",
+                fonts["tag"],
+                color,
+                start=SURFACE_HI,
+            )
+            badge_x += badge_w + 6
 
-        self.fade = list(self.base_fade)
-        self.fade.extend(
-            (tag, SURFACE_HI, color) for tag, (_, color) in zip(self.tags, badges)
+        overview_y = badge_y + self.BADGE_H + 10
+        overview = self._label(
+            self.X_TEXT,
+            overview_y,
+            snippet(result["overview"]),
+            "nw",
+            fonts["body"],
+            TEXT_2,
+            width=wrap,
         )
+        overview_h = canvas.bbox(overview)[3] - overview_y
 
-    def begin_fade(self) -> None:
-        """Push every label back to its start colour."""
-        for label, start, _final in self.fade:
-            label.configure(fg=start)
+        meta_y = overview_y + overview_h + 10
+        meta = self._label(
+            self.X_TEXT,
+            meta_y,
+            field_breakdown(result),
+            "nw",
+            fonts["meta"],
+            MUTED,
+            width=wrap_full,
+        )
+        bottom = canvas.bbox(meta)[3] + pad
+
+        canvas.coords(body, 0.5, top + 0.5, width - 0.5, bottom - 0.5)
+        canvas.coords(divider, self.X_DIV, top + pad, self.X_DIV, bottom - pad)
+        return bottom - top
 
     def step_fade(self, t: float) -> None:
         """Advance the fade to position ``t`` in ``[0, 1]``."""
-        for label, start, final in self.fade:
-            label.configure(fg=mix(start, final, t))
+        for item, start, final in self.fade:
+            self.canvas.itemconfigure(item, fill=mix(start, final, t))
+
+
+class _Scrollbar(tk.Canvas):
+    """Thin custom scrollbar.
+
+    CTkScrollbar redraws its whole rounded track and flushes the idle queue on
+    every ``set``, which costs ~3 ms and makes wheel scrolling stutter. This
+    only moves one rectangle.
+    """
+
+    WIDTH = 6
+
+    def __init__(self, parent: Any, command: Any) -> None:
+        """Create the track and its thumb.
+
+        Args:
+            parent: Frame that holds the results area.
+            command: Callable invoked with ``("moveto", fraction)``.
+        """
+        super().__init__(
+            parent,
+            width=self.WIDTH,
+            bg=BG,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self.command = command
+        self.first = 0.0
+        self.last = 1.0
+        self.thumb = self.create_rectangle(0, 0, 0, 0, fill=HAIRLINE, width=0)
+        self.bind("<Configure>", lambda _e: self._draw())
+        self.bind("<Enter>", lambda _e: self.itemconfigure(self.thumb, fill=MUTED))
+        self.bind("<Leave>", lambda _e: self.itemconfigure(self.thumb, fill=HAIRLINE))
+        self.bind("<Button-1>", self._jump)
+        self.bind("<B1-Motion>", self._jump)
+
+    def set(self, first: float, last: float) -> None:
+        """Place the thumb at the given visible range."""
+        first, last = float(first), float(last)
+        if (first, last) == (self.first, self.last):
+            return
+        self.first, self.last = first, last
+        self._draw()
+
+    def _draw(self) -> None:
+        height = max(1, self.winfo_height())
+        self.coords(
+            self.thumb,
+            1,
+            round(self.first * height),
+            self.WIDTH - 1,
+            round(self.last * height),
+        )
+
+    def _jump(self, event: Any) -> None:
+        height = max(1, self.winfo_height())
+        self.command("moveto", min(max(event.y / height, 0.0), 1.0))
 
 
 class CineSearchApp(ctk.CTk):
-    """Dark-mode search window: control bar, trace strip and result cards."""
+    """Dark-mode search window: control bar, trace strip and result list."""
 
     def __init__(self, engine: SearchEngine | None = None) -> None:
         """Build the window and load the index.
@@ -313,27 +409,37 @@ class CineSearchApp(ctk.CTk):
         self.minsize(900, 620)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(5, weight=1)
-        self.bind("<Configure>", self._on_resize)
         self._build_header()
         self._build_search_bar()
         self._build_controls()
         self._build_strip()
         self._build_results_header()
-        self.results_frame = ctk.CTkScrollableFrame(
-            self,
-            fg_color="transparent",
-            border_width=0,
-            scrollbar_button_color=HAIRLINE,
-            scrollbar_button_hover_color=MUTED,
-        )
-        self.results_frame.grid(
-            row=5, column=0, sticky="nsew", padx=28, pady=(0, 24)
-        )
-        self.results_frame.grid_columnconfigure(0, weight=1)
-        self.cards = [_Card(self.results_frame, self.fonts) for _ in range(TOP_K)]
-        self.generation = 0
+        self._build_results()
 
     # --- construction -----------------------------------------------------
+    def _build_results(self) -> None:
+        """Add the results canvas and its scrollbar."""
+        area = tk.Frame(self, bg=BG)
+        area.grid(row=5, column=0, sticky="nsew", padx=(28, 12), pady=(0, 24))
+        area.grid_columnconfigure(0, weight=1)
+        area.grid_rowconfigure(0, weight=1)
+
+        self.canvas = tk.Canvas(
+            area, bg=BG, highlightthickness=0, bd=0, yscrollincrement=0
+        )
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.scrollbar = _Scrollbar(area, self.canvas.yview)
+        self.scrollbar.grid(row=0, column=1, sticky="ns", padx=(6, 0))
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+
+        self.results: list[dict[str, Any]] = []
+        self.arts: list[_Card] = []
+        self.generation = 0
+        self._canvas_w = 0
+        self._redraw_job: str | None = None
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.bind_all("<MouseWheel>", self._on_wheel)
+
     def _resolve_fonts(self) -> None:
         """Pick installed families and build the type ramp."""
         available = set(tkfont.families(self))
@@ -344,14 +450,14 @@ class CineSearchApp(ctk.CTk):
         mono = self._first(available, "Cascadia Mono", "Consolas", "Courier New")
         self.families = {"sans": sans, "semibold": semibold, "mono": mono}
         self.fonts = {
-            "title": (semibold, 17),
-            "rank": (mono, 17),
-            "year": (mono, 12),
-            "score": (mono, 14),
-            "caption": (mono, 9),
-            "body": (sans, 13),
-            "meta": (mono, 11),
-            "tag": (mono, 10),
+            "title": tkfont.Font(self, family=semibold, size=17),
+            "rank": tkfont.Font(self, family=mono, size=17),
+            "year": tkfont.Font(self, family=mono, size=12),
+            "score": tkfont.Font(self, family=mono, size=14),
+            "caption": tkfont.Font(self, family=mono, size=9),
+            "body": tkfont.Font(self, family=sans, size=13),
+            "meta": tkfont.Font(self, family=mono, size=11),
+            "tag": tkfont.Font(self, family=mono, size=10),
         }
 
     @staticmethod
@@ -520,7 +626,7 @@ class CineSearchApp(ctk.CTk):
             self._on_search()
 
     def _on_search(self, _event: Any = None) -> str:
-        """Search the current query and repaint the strip and result cards.
+        """Search the current query and repaint the strip and result list.
 
         Args:
             _event: Optional Tk event from the Enter binding.
@@ -558,29 +664,35 @@ class CineSearchApp(ctk.CTk):
         return "break"
 
     def _render(self, results: list[dict[str, Any]]) -> None:
-        """Refill the pooled cards with the current results."""
-        wrap = self._wrap_width()
+        """Draw the ranked results onto the canvas and start the reveal."""
+        self.results = results
+        self.canvas.delete("all")
         self.generation += 1
         generation = self.generation
-        for index, card in enumerate(self.cards):
-            if index >= len(results):
-                card.shell.grid_remove()
-                continue
-            card.show(index + 1, results[index], wrap)
-            card.shell.grid(row=index, column=0, sticky="ew", pady=(0, 12))
-            if self.motion:
-                card.begin_fade()
-                self.after(
-                    index * STAGGER_MS, lambda c=card, g=generation: self._fade(c, g)
-                )
-        # CTkScrollableFrame exposes no public scroll API, so reach the canvas.
-        self.results_frame._parent_canvas.yview_moveto(0.0)
+        self._canvas_w = self.canvas.winfo_width()
+        width = max(320, self._canvas_w)
+        wrap = max(200, width - _Card.X_TEXT - _Card.PAD - _Card.SCORE_COL)
+        wrap_full = max(200, width - _Card.X_TEXT - _Card.PAD)
 
-    def _fade(self, card: _Card, generation: int) -> None:
+        y = 0
+        self.arts = []
+        for index, result in enumerate(results):
+            art = _Card(self.canvas, self.fonts, dim=self.motion)
+            y += art.draw(y, width, index + 1, result, wrap, wrap_full) + CARD_GAP
+            self.arts.append(art)
+            if self.motion:
+                self.after(
+                    index * STAGGER_MS, lambda a=art, g=generation: self._fade(a, g)
+                )
+        self.canvas.configure(scrollregion=self.canvas.bbox("all") or (0, 0, width, 1))
+        self.canvas.yview_moveto(0)
+        self._sync_scroll()
+
+    def _fade(self, art: _Card, generation: int) -> None:
         """Fade one card's text in over ``MOTION_MS``.
 
         Args:
-            card: Card to animate.
+            art: Card to animate.
             generation: Render id; a newer render cancels this fade.
 
         Returns:
@@ -591,25 +703,56 @@ class CineSearchApp(ctk.CTk):
         def step(frame: int) -> None:
             if generation != self.generation:
                 return
-            card.step_fade(ease_out(frame / frames))
+            art.step_fade(ease_out(frame / frames))
             if frame < frames:
                 self.after(FRAME_MS, step, frame + 1)
 
         step(1)
 
-    def _wrap_width(self) -> int:
-        """Wrap width that fits a card's text column at the current window size."""
-        return max(320, self.winfo_width() - 195)
+    def _sync_scroll(self) -> None:
+        """Show the scrollbar only when the list is taller than the viewport."""
+        first, last = self.canvas.yview()
+        if first <= 0.0 and last >= 1.0:
+            self.scrollbar.grid_remove()
+        else:
+            self.scrollbar.grid()
 
-    def _on_resize(self, event: Any) -> None:
-        """Re-wrap card text when the window width changes."""
-        if event.widget is not self:
+    def _on_canvas_configure(self, event: Any) -> None:
+        """Redraw the list at the new width, once the resize settles."""
+        if event.width == self._canvas_w:
             return
-        width = max(320, event.width - 195)
-        for card in self.cards:
-            for label in (card.overview, card.breakdown):
-                if abs(int(label.cget("wraplength")) - width) > 8:
-                    label.configure(wraplength=width)
+        self._canvas_w = event.width
+        if self._redraw_job is not None:
+            self.after_cancel(self._redraw_job)
+        self._redraw_job = self.after(80, self._redraw)
+
+    def _redraw(self) -> None:
+        """Re-render the current results after a width change."""
+        self._redraw_job = None
+        if self.results:
+            self._render(self.results)
+        else:
+            self._sync_scroll()
+
+    def _on_wheel(self, event: Any) -> str | None:
+        """Scroll the list when the pointer is over it."""
+        if not (
+            self.canvas.winfo_rootx()
+            <= event.x_root
+            < self.canvas.winfo_rootx() + self.canvas.winfo_width()
+            and self.canvas.winfo_rooty()
+            <= event.y_root
+            < self.canvas.winfo_rooty() + self.canvas.winfo_height()
+        ):
+            return None
+        top = self.canvas.bbox("all")
+        total = max(1, top[3] - top[1] if top else 1)
+        first, _last = self.canvas.yview()
+        self.canvas.yview_moveto(
+            min(max(first - event.delta / 120 * WHEEL_PX / total, 0.0), 1.0)
+        )
+        self._sync_scroll()
+        return "break"
 
     def _window_fade_in(self) -> None:
         """Fade the window in on launch unless motion is reduced."""
