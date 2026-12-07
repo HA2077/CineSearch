@@ -5,9 +5,8 @@ the query trace so the NLP pipeline is visible during the live demo and shows
 one row per ranked document with its score and per-field hit counts.
 
 Visual language follows the ZingyHook loader: near-black surfaces, hairline
-panels, one accent used only for state, mono metadata, and the drifting
-constellation behind the empty screen. Motion is the loader's ``LerpRate``
-model, not fixed durations.
+panels, one accent used only for state, mono metadata. Motion is the loader's
+``LerpRate`` model, not fixed durations.
 
 The result list is canvas items rather than widgets: scrolling child windows on
 Windows tears, and one canvas keeps the wheel and the scrollbar cheap.
@@ -562,154 +561,6 @@ class _Scrollbar(tk.Canvas):
         self.command("moveto", min(max(event.y / height, 0.0), 1.0))
 
 
-class _Backdrop:
-    """The loader's drifting constellation over a flat, softly fogged plate.
-
-    Ported from ``Ui::DrawConstellation``: particles drift at 24 px/s, bounce
-    off the edges (flipping the other axis too), and link to every neighbour
-    inside the link radius with an alpha that falls off with the distance.
-    """
-
-    COUNT = 72
-    SPEED = 14.0
-    LINK = 74.0
-    DOT_ALPHA = 0.30
-    LINE_ALPHA = 0.40
-    FRAME_MS = 120
-
-    def __init__(self, canvas: tk.Canvas, motion: bool) -> None:
-        """Create the field owner without drawing anything yet."""
-        self.canvas = canvas
-        self.motion = motion
-        self.job: str | None = None
-        self.size = (0, 0)
-        self.parts: list[list[float]] = []
-        self.dots: list[int] = []
-        self.lines: list[int] = []
-        self.buckets: list[int] = []
-        self.tints: list[str] = []
-        self.last = 0.0
-
-    def start(self, width: float, height: float) -> None:
-        """Place the fog and the particles, then tick if motion is allowed."""
-        if self.size == (width, height) and self.canvas.find_withtag("sky"):
-            return
-        self.stop()
-        self.canvas.delete("sky")
-        self.size = (width, height)
-        if width < 160 or height < 120:
-            return
-        state = 0x5EEDC0DE
-
-        def rnd() -> int:
-            nonlocal state
-            state ^= (state << 13) & 0xFFFFFFFF
-            state ^= state >> 17
-            state ^= (state << 5) & 0xFFFFFFFF
-            return state & 0xFFFF
-
-        self.parts = []
-        for _ in range(self.COUNT):
-            x = rnd() / 65535 * width
-            y = rnd() / 65535 * height
-            self.parts.append(
-                [
-                    x,
-                    y,
-                    1.0 if rnd() & 1 else -1.0,
-                    1.0 if rnd() & 1 else -1.0,
-                ]
-            )
-        dot_colour = mix(BG, TEXT_2, self.DOT_ALPHA)
-        self.dots = [
-            self.canvas.create_oval(
-                x - 1.6, y - 1.6, x + 1.6, y + 1.6,
-                fill=dot_colour, outline="", tags=("sky",),
-            )
-            for x, y, _dx, _dy in self.parts
-        ]
-        self.tints = [
-            mix(BG, TEXT_2, self.LINE_ALPHA * (1.0 - 0.75 * step / (self.COUNT * 2)))
-            for step in range(self.COUNT * 2)
-        ]
-        self.lines = [
-            self.canvas.create_line(
-                0, 0, 0, 0, fill=tint, tags=("sky",), state="hidden"
-            )
-            for tint in self.tints
-        ]
-        self.buckets = [-1] * len(self.lines)
-        self.last = time.perf_counter()
-        if self.motion:
-            self.job = self.canvas.after(self.FRAME_MS, self._tick)
-
-    def stop(self) -> None:
-        """Stop ticking; the items are left for the next canvas clear."""
-        if self.job is not None:
-            self.canvas.after_cancel(self.job)
-            self.job = None
-
-    def resume(self) -> None:
-        """Restart the drift after the window regains focus."""
-        if (
-            self.job is None
-            and self.motion
-            and self.size[0] > 1
-            and self.canvas.find_withtag("sky")
-        ):
-            self.last = time.perf_counter()
-            self.job = self.canvas.after(self.FRAME_MS, self._tick)
-
-    def _tick(self) -> None:
-        """Advance the field one frame."""
-        self.job = None
-        now = time.perf_counter()
-        dt = min(0.12, now - self.last)
-        self.last = now
-        width, height = self.size
-        step = self.SPEED * dt
-        radius = 2.6
-        for part in self.parts:
-            part[0] += part[2] * step
-            part[1] += part[3] * step
-            if part[0] - radius < 0 or part[0] + radius > width:
-                part[2] = -part[2]
-                part[3] = -1.0 if (int(part[1]) >> 1) & 1 else 1.0
-            if part[1] - radius < 0 or part[1] + radius > height:
-                part[3] = -part[3]
-                part[2] = -1.0 if (int(part[0]) >> 1) & 1 else 1.0
-            part[0] = min(max(part[0], radius), width - radius)
-            part[1] = min(max(part[1], radius), height - radius)
-        for dot, (x, y, _dx, _dy) in zip(self.dots, self.parts):
-            self.canvas.coords(dot, x - 1.6, y - 1.6, x + 1.6, y + 1.6)
-
-        pairs: list[tuple[float, int, int]] = []
-        parts = self.parts
-        for i, a in enumerate(parts):
-            for j in range(i + 1, len(parts)):
-                b = parts[j]
-                dx, dy = b[0] - a[0], b[1] - a[1]
-                distance = (dx * dx + dy * dy) ** 0.5
-                if distance <= self.LINK:
-                    pairs.append((distance, i, j))
-        pairs.sort()
-
-        for index, item in enumerate(self.lines):
-            if index >= len(pairs):
-                if self.buckets[index] != -1:
-                    self.canvas.itemconfigure(item, state="hidden")
-                    self.buckets[index] = -1
-                continue
-            _distance, i, j = pairs[index]
-            a, b = parts[i], parts[j]
-            self.canvas.coords(item, a[0], a[1], b[0], b[1])
-            # Slots are filled nearest-first, so the tint baked in at creation
-            # already encodes the distance falloff; only the tail changes state.
-            if self.buckets[index] == -1:
-                self.canvas.itemconfigure(item, state="normal")
-            self.buckets[index] = 1
-        self.job = self.canvas.after(self.FRAME_MS, self._tick)
-
 class CineSearchApp(ctk.CTk):
     """Dark-mode search window: fields, pipeline strip and a result list."""
 
@@ -852,6 +703,18 @@ class CineSearchApp(ctk.CTk):
         self.query.grid(row=0, column=0, sticky="ew", padx=(0, 14))
         self.query.bind("<Return>", self._on_search)
         self.query.bind("<KP_Enter>", self._on_search)
+        entry = getattr(self.query, "_entry", None)
+        if entry is not None:
+            entry.bind(
+                "<FocusIn>",
+                lambda _e: self.query.configure(border_color=ACCENT),
+                add="+",
+            )
+            entry.bind(
+                "<FocusOut>",
+                lambda _e: self.query.configure(border_color=HAIRLINE),
+                add="+",
+            )
 
         self.launch = _Button(bar, "SEARCH", self._on_search, self.fonts["button"])
         self.launch.configure(width=180)
@@ -1045,9 +908,6 @@ class CineSearchApp(ctk.CTk):
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
 
         self.results: list[dict[str, Any]] = []
-        self.sky = _Backdrop(self.canvas, self.motion)
-        self.bind("<Deactivate>", lambda _e: self.sky.stop(), add="+")
-        self.bind("<Activate>", lambda _e: self.sky.resume(), add="+")
         self._chips: dict[int, list[float]] = {}
         self._chip_job: str | None = None
         self.phase = "start"
@@ -1117,15 +977,12 @@ class CineSearchApp(ctk.CTk):
         self._canvas_h = self.canvas.winfo_height()
         width = max(320, self._canvas_w)
         if not results:
-            self.sky.start(width, self._canvas_h)
             self._draw_placeholder(width, self._canvas_h)
             self.canvas.configure(scrollregion=(0, 0, width, max(1, self._canvas_h)))
             self.canvas.yview_moveto(0)
             self._sync_scroll()
             return
 
-        self.sky.stop()
-        self.canvas.delete("sky")
         wrap = max(200, width - _Row.META_W - _Row.PAD * 2 - _Row.SCORE_W)
         wrap_full = max(200, width - _Row.META_W - _Row.PAD * 2)
 
