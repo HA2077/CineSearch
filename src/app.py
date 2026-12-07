@@ -610,6 +610,7 @@ class CineSearchApp(ctk.CTk):
         self.minsize(900, 620)
         self.update_idletasks()
         self._dark_titlebar()
+        self.bind("<Map>", lambda _e: self._dark_titlebar(), add="+")
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(5, weight=1)
         self._build_header()
@@ -647,6 +648,7 @@ class CineSearchApp(ctk.CTk):
         self.bind_all("<KeyPress-slash>", self._on_shortcut)
         self.bind_all("<Escape>", self._on_escape)
         self._render([])
+        self.after(120, self.query.focus_set)
 
     def _dark_titlebar(self) -> None:
         """Ask Windows to paint the title bar dark so it matches the window."""
@@ -767,6 +769,7 @@ class CineSearchApp(ctk.CTk):
         self.query.bind("<Return>", self._on_search)
         self.query.bind("<FocusIn>", lambda _e: self.query.configure(border_color=ACCENT))
         self.query.bind("<FocusOut>", lambda _e: self.query.configure(border_color=HAIRLINE))
+        self._wire_placeholder()
         ctk.CTkButton(
             bar,
             text="Search",
@@ -860,14 +863,11 @@ class CineSearchApp(ctk.CTk):
             )
             return
 
-        if (
-            measure(text_font, tokens)
-            + arrow_w
-            + measure(text_font, stems)
-            + arrow_w
-            + measure(text_font, expanded_text)
-            <= room
-        ):
+        full_tokens = measure(text_font, tokens)
+        full_stems = measure(text_font, stems)
+        full_expanded = measure(text_font, expanded_text)
+
+        if full_tokens + arrow_w + full_stems + arrow_w + full_expanded <= room:
             pieces = (
                 (tokens, TEXT_2, gap),
                 (arrow, MUTED, gap),
@@ -876,7 +876,16 @@ class CineSearchApp(ctk.CTk):
                 (expanded_text, MUTED, 0),
             )
         else:
-            space = max(0, room - arrow_w)
+            # Keep the expansion visible; it is the shortest and the one that
+            # proves whether synonyms were applied. Only truncate the two long
+            # segments, and drop the expansion only if nothing sensible is left.
+            reserve = min(full_expanded, max(0, room // 3))
+            space = room - arrow_w * 2 - reserve
+            if space < 90:
+                reserve, space = 0, room - arrow_w
+                tail: tuple[tuple[str, str, int], ...] = ()
+            else:
+                tail = ((dot, MUTED, gap), (fit_text(expanded_text, text_font, reserve), MUTED, 0))
             shown_tokens = fit_text(tokens, text_font, int(space * 0.55))
             shown_stems = fit_text(
                 stems,
@@ -886,8 +895,8 @@ class CineSearchApp(ctk.CTk):
             pieces = (
                 (shown_tokens, TEXT_2, gap),
                 (arrow, MUTED, gap),
-                (shown_stems, ACCENT, 0),
-            )
+                (shown_stems, ACCENT, gap),
+            ) + tail
 
         for piece, color, extra in pieces:
             canvas.create_text(
@@ -907,6 +916,41 @@ class CineSearchApp(ctk.CTk):
         self.count.grid(row=0, column=1, sticky="e")
 
     # --- behaviour --------------------------------------------------------
+    def _wire_placeholder(self) -> None:
+        """Keep the CTkEntry placeholder visible while the field is focused.
+
+        CTkEntry clears the placeholder on focus, so opening the window with the
+        field ready to type would show a blank box. This re-shows it and drops it
+        on the first keystroke. The attributes involved are private, so every
+        call is guarded: if a future CTk release moves them, the placeholder
+        behaves the stock way instead of crashing the window.
+        """
+        try:
+            self.query._entry.bind("<FocusIn>", self._keep_placeholder, add="+")
+            self.query._entry.bind("<KeyPress>", self._typed_into_placeholder, add="+")
+        except AttributeError:
+            pass
+
+    def _keep_placeholder(self, _event: Any = None) -> None:
+        """Re-show the placeholder after CTk clears it on focus."""
+        if self.query.get():
+            return
+        try:
+            self.query._activate_placeholder()
+        except AttributeError:
+            pass
+
+    def _typed_into_placeholder(self, event: Any) -> None:
+        """Drop the placeholder before the first character lands in the entry."""
+        if not getattr(self.query, "_placeholder_text_active", False):
+            return
+        if len(event.char) == 0 and event.keysym not in ("BackSpace", "Delete"):
+            return
+        try:
+            self.query._deactivate_placeholder()
+        except AttributeError:
+            pass
+
     def _on_control_change(self, _value: str | None = None) -> None:
         """Re-run the current query when a selector changes."""
         if self.query.get().strip():
@@ -929,6 +973,7 @@ class CineSearchApp(ctk.CTk):
             self._strip_trace = ("", "", "")
             self._draw_strip()
             self._render([])
+            self._keep_placeholder()
             return "break"
 
         model = MODELS[self.model_var.get()]
@@ -1192,6 +1237,7 @@ class CineSearchApp(ctk.CTk):
             return None
         self.query.delete(0, "end")
         self._on_search()
+        self._keep_placeholder()
         return "break"
 
     def _window_fade_in(self) -> None:
