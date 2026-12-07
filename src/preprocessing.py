@@ -6,7 +6,8 @@ match, so this module has no configuration and no optional stages.
 
 Everything is offline: the stopword list is embedded and the Snowball
 stemmer ships with the ``snowballstemmer`` package. Nothing is downloaded
-at runtime.
+at runtime. Irregular past forms are canonicalised before stemming because
+Snowball leaves forms such as "stole" untouched.
 """
 
 from __future__ import annotations
@@ -16,43 +17,26 @@ from typing import Any
 
 import snowballstemmer
 
-# Tokenizer contract: lowercase the input, then take alphanumeric runs of at
-# least two characters. The lowercasing happens before the match so the
-# character class can stay ASCII-only.
-_TOKEN_PATTERN = re.compile(r"\b[a-z0-9]{2,}\b")
+_TOKEN_PATTERN = re.compile(r"[^\W_]{2,}")
 
-# NLTK's standard English stopword list, embedded so a missing corpus download
-# can never change indexing results. It is kept verbatim for provenance even
-# though the tokenizer has already split the apostrophe forms: the fragments
-# (``don``, ``ve``, ``re``) are the entries that actually match at runtime.
 STOPWORDS: frozenset[str] = frozenset(
     """
-    i me my myself i'd i'll i'm i've we we'd we'll we're we've our ours
-    ourselves you you'd you'll you're you've your yours yourself yourselves he
-    he'd he'll he's him his himself she she'd she'll she's her hers herself it
-    it'd it'll it's its itself they they'd they'll they're they've them their
-    theirs themselves what which who whom this that that'll these those am is
-    are was were be been being have has had having do does did doing a an the
-    and but if or because as until while of at by for with about against
-    between into through during before after above below to from up down in out
-    on off over under again further then once here there when where why how all
-    any both each few more most other some such no nor not only own same so
-    than too very s t can will just don don't should should've now d ll m o re
-    ve y ain aren aren't couldn couldn't didn didn't doesn doesn't hadn hadn't
-    hasn hasn't haven haven't isn isn't ma mightn mightn't mustn mustn't needn
-    needn't shan shan't shouldn shouldn't wasn wasn't weren weren't won won't
-    wouldn wouldn't
-    """.split()  # noqa: SIM905 - grouped text is easier to audit than 198 literals
+    me my myself we our ours ourselves you your yours yourself yourselves
+    he him his himself she her hers herself it its itself they them their
+    theirs themselves what which who whom this that these those am is are
+    was were be been being have has had having do does did doing an the and
+    but if or because as until while of at by for with about against
+    between into through during before after above below to from up down in
+    out on off over under again further then once here there when where why
+    how all any both each few more most other some such no nor not only own
+    same so than too very can will just don should now ll re ve ma ain aren
+    couldn didn doesn hadn hasn haven isn mightn mustn needn shan shouldn
+    wasn weren wouldn
+    """.split()
 )
 
 _STEMMER = snowballstemmer.stemmer("english")
 
-# Snowball conflates regular inflections ("stealing" -> "steal", "steals" ->
-# "steal") but leaves irregular past forms untouched ("stole" stays "stole")
-# and turns "dying" into "dy". Plot descriptions swap tense constantly, so
-# high-frequency irregular forms and that quirk are canonicalised before
-# stemming. Ambiguous forms that are just as often nouns are deliberately
-# absent ("saw", "left", "found", "rose", "shot").
 _IRREGULAR_STEMS: dict[str, str] = {
     "stole": "steal",
     "stolen": "steal",
@@ -125,11 +109,16 @@ _IRREGULAR_STEMS: dict[str, str] = {
 
 
 def tokenize(text: str | None) -> list[str]:
-    """Lowercase ``text`` and return alphanumeric tokens of 2+ characters.
+    """Lowercase ``text`` and return Unicode alphanumeric tokens of 2+ characters.
 
-    ``None`` and other non-string values return ``[]``. The catalog and the
-    GUI both feed this function, and neither is allowed to crash a search
-    because a field or query box was empty.
+    Underscores act as separators. Non-string input, including ``None``,
+    yields no tokens so an empty field never breaks a search.
+
+    Args:
+        text: Raw field value or user query, optionally ``None``.
+
+    Returns:
+        Lowercased tokens in their original order.
     """
     if not isinstance(text, str):
         return []
@@ -137,27 +126,59 @@ def tokenize(text: str | None) -> list[str]:
 
 
 def remove_stopwords(tokens: list[str]) -> list[str]:
-    """Return ``tokens`` without entries in :data:`STOPWORDS`."""
+    """Drop tokens found in the embedded English stopword set.
+
+    Args:
+        tokens: Tokens produced by :func:`tokenize`, optionally ``None``.
+
+    Returns:
+        Content tokens in their original order, or an empty list for
+        non-list input.
+    """
+    if not isinstance(tokens, list):
+        return []
     return [token for token in tokens if token not in STOPWORDS]
 
 
 def stem_tokens(tokens: list[str]) -> list[str]:
-    """Canonicalise irregular forms, then apply Snowball English stemming."""
+    """Canonicalise irregular past forms, then apply Snowball English stemming.
+
+    Args:
+        tokens: Filtered tokens, optionally ``None``.
+
+    Returns:
+        Stemmed tokens in their original order, or an empty list for
+        non-list input.
+    """
+    if not isinstance(tokens, list):
+        return []
     normalised = [_IRREGULAR_STEMS.get(token, token) for token in tokens]
     return _STEMMER.stemWords(normalised)
 
 
 def preprocess_text(text: str | None) -> list[str]:
-    """Run the full pipeline: tokenize, drop stopwords, stem."""
+    """Run the full pipeline: tokenize, drop stopwords, stem.
+
+    Args:
+        text: Raw field value or user query, optionally ``None``.
+
+    Returns:
+        Stemmed content tokens, or an empty list for non-string input.
+    """
     return stem_tokens(remove_stopwords(tokenize(text)))
 
 
 def preprocess_with_trace(text: str | None) -> dict[str, Any]:
-    """Return every pipeline stage for the GUI's explainability drawer.
+    """Return every pipeline stage for the GUI explainability drawer.
 
-    Keys are ``raw``, ``tokens``, ``filtered`` and ``stems``. ``raw`` is the
-    original string (an empty string for ``None``) so the trace is always
-    JSON-serialisable for the demo panel.
+    ``raw`` becomes an empty string for non-string input so the trace stays
+    JSON-serialisable.
+
+    Args:
+        text: Raw field value or user query, optionally ``None``.
+
+    Returns:
+        Mapping with ``raw``, ``tokens``, ``filtered`` and ``stems`` keys.
     """
     raw = text if isinstance(text, str) else ""
     tokens = tokenize(raw)

@@ -3,7 +3,7 @@
 This file defines repository rules, architecture contracts, schemas, and commands for AI coding agents and developers working on **CineSearch**.
 
 ## 1. Project Overview & Milestones
-- **Goal:** Offline desktop Information Retrieval (IR) search engine over ~1,000 Hollywood and Egyptian movies/series using plain-English plot descriptions.
+- **Goal:** Offline desktop Information Retrieval (IR) search engine over ~2,000 Hollywood and Egyptian movies/series using plain-English plot descriptions.
 - **Task Reference:** See `PLAN.md` for architecture overview
 
 ## 2. Repository Structure
@@ -11,7 +11,7 @@ This file defines repository rules, architecture contracts, schemas, and command
 CineSearch/
 ├── data/
 │   ├── raw/                     # Raw Kaggle CSV dumps (IGNORED via .gitignore)
-│   ├── catalog.json             # Cleaned ~1,000-entry Hollywood + Egyptian dataset
+│   ├── catalog.json             # Cleaned ~2,000-entry Hollywood + Egyptian dataset
 │   ├── synonyms.json            # Domain & cultural plot-synonym thesaurus
 │   └── qrels.json               # 25–30 test queries + ground-truth relevant doc_ids
 ├── notebooks/
@@ -61,6 +61,7 @@ CineSearch/
 ```
 - `type`: `"Movie"` or `"Series"`
 - `region`: `"International"` or `"Egyptian"`
+- `keywords` and `genres` may be empty lists (all series and 119 Egyptian movies have no keywords); indexers must handle empty fields without error.
 
 ### `data/synonyms.json`
 ```json
@@ -88,6 +89,7 @@ CineSearch/
 - **Indexed Fields & Setup 3 Multipliers:** `title` (`2.5`), `keywords` (`2.0`), `genres` (`1.5`), `overview` (`1.0`). Setup 1 & 2 use `1.0` across all fields.
 - **TF-IDF + Cosine Similarity:** Sublinear TF ($1 + \log(\text{tf})$) $\times$ IDF ($\log(N / \text{df})$), normalized by precomputed document L2 norms.
 - **Okapi BM25 / BM25F:** Parameters $k_1 = 1.5$, $b = 0.75$. In BM25F (Setup 3), aggregate field-weighted, length-normalized term frequencies *before* applying non-linear $k_1$ saturation.
+- **Field Length Averages:** Compute `avg_field_lengths` per field over documents where that field has tokens, floored at `1.0`; averaging in empty-field documents penalizes keyword-rich documents.
 
 ## 6. Standard Commands
 ```bash
@@ -103,7 +105,10 @@ python -m src.app
 # 4. Run evaluation across Setups 1–3 for TF-IDF Cosine and BM25/BM25F
 python -m src.evaluate
 
-# 5. Build standalone single-file Windows executable
+# 5. Run the test suite from the pinned virtualenv
+.venv/bin/python -m pytest -q
+
+# 6. Build standalone single-file Windows executable
 pyinstaller --noconfirm --onefile --windowed --name CineSearch \
   --collect-all customtkinter \
   --add-data "index.pkl;." \

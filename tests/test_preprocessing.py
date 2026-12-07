@@ -23,6 +23,10 @@ class TokenizeTests(unittest.TestCase):
         self.assertEqual(tokenize(""), [])
         self.assertEqual(tokenize(None), [])  # type: ignore[arg-type]
 
+    def test_unicode_and_underscore_tokens(self) -> None:
+        self.assertEqual(tokenize("Café naïve روميو"), ["café", "naïve", "روميو"])
+        self.assertEqual(tokenize("foo_bar baz"), ["foo", "bar", "baz"])
+
 
 class StopwordTests(unittest.TestCase):
     def test_removes_standard_stopwords(self) -> None:
@@ -35,6 +39,9 @@ class StopwordTests(unittest.TestCase):
         self.assertEqual(tokenize("don't"), ["don"])
         self.assertEqual(remove_stopwords(tokenize("don't")), [])
 
+    def test_won_is_not_a_stopword(self) -> None:
+        self.assertEqual(remove_stopwords(["won", "the", "oscar"]), ["won", "oscar"])
+
 
 class StemmingTests(unittest.TestCase):
     def test_stems_regular_inflections(self) -> None:
@@ -43,6 +50,10 @@ class StemmingTests(unittest.TestCase):
     def test_conflates_irregular_past_forms(self) -> None:
         self.assertEqual(stem_tokens(["ran"]), ["run"])
         self.assertEqual(stem_tokens(["stole", "stolen"]), ["steal", "steal"])
+
+    def test_non_list_inputs_return_empty_list(self) -> None:
+        self.assertEqual(remove_stopwords(None), [])  # type: ignore[arg-type]
+        self.assertEqual(stem_tokens(None), [])  # type: ignore[arg-type]
 
 
 class PreprocessTextTests(unittest.TestCase):
