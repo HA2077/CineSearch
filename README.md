@@ -11,8 +11,17 @@ Delivered:
 - `src/indexer.py` + `index.pkl`: field-aware inverted index with document frequencies, both IDF variants, field lengths and L2 document norms.
 - `src/rankers.py`: baseline BM25 and TF-IDF cosine search through `SearchEngine`.
 - `src/resources.py`: shared `get_resource_path` for source runs and PyInstaller bundles.
+- `src/app.py`: CustomTkinter desktop GUI, see [Desktop GUI](#desktop-gui).
 
-GUI not yet implemented — see GitHub issue #6.
+## Desktop GUI
+
+```bash
+.venv/bin/python -m src.app
+```
+
+A plot box, three selectors, the preprocessing strip and the ranked list. The strip shows what the tokeniser did with the query (tokens, stems, expanded terms), which is the part worth having on screen during the demo. Changing the model or the region reruns the last query.
+
+Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. Setups 2 and 3 are selectable but still run setup 1 and label themselves "setup pending #7/#8", because the ranking changes behind them are not in yet.
 
 ## Dataset
 
