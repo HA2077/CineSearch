@@ -162,12 +162,12 @@ class _Card:
         """
         self.fonts = fonts
         self.fade: list[tuple[tk.Label, str, str]] = []
-        self.shell = ctk.CTkFrame(
+        self.shell = tk.Frame(
             parent,
-            fg_color=SURFACE,
-            border_width=1,
-            border_color=HAIRLINE,
-            corner_radius=12,
+            bg=SURFACE,
+            highlightbackground=HAIRLINE,
+            highlightthickness=1,
+            bd=0,
         )
         self.shell.grid_columnconfigure(2, weight=1)
 
@@ -573,6 +573,8 @@ class CineSearchApp(ctk.CTk):
                 self.after(
                     index * STAGGER_MS, lambda c=card, g=generation: self._fade(c, g)
                 )
+        # CTkScrollableFrame exposes no public scroll API, so reach the canvas.
+        self.results_frame._parent_canvas.yview_moveto(0.0)
 
     def _fade(self, card: _Card, generation: int) -> None:
         """Fade one card's text in over ``MOTION_MS``.
