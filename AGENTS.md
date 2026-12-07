@@ -11,7 +11,7 @@ This file defines repository rules, architecture contracts, schemas, and command
 CineSearch/
 ├── data/
 │   ├── raw/                     # Raw Kaggle CSV dumps (IGNORED via .gitignore)
-│   ├── catalog.json             # Cleaned ~1,000-entry Hollywood + Egyptian dataset
+│   ├── catalog.json             # Cleaned ~2,000-entry Hollywood + Egyptian dataset
 │   ├── synonyms.json            # Domain & cultural plot-synonym thesaurus
 │   └── qrels.json               # 25–30 test queries + ground-truth relevant doc_ids
 ├── notebooks/
@@ -103,7 +103,10 @@ python -m src.app
 # 4. Run evaluation across Setups 1–3 for TF-IDF Cosine and BM25/BM25F
 python -m src.evaluate
 
-# 5. Build standalone single-file Windows executable
+# 5. Run the test suite from the pinned virtualenv
+.venv/bin/python -m pytest -q
+
+# 6. Build standalone single-file Windows executable
 pyinstaller --noconfirm --onefile --windowed --name CineSearch \
   --collect-all customtkinter \
   --add-data "index.pkl;." \

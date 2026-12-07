@@ -10,3 +10,6 @@ pyinstaller==6.11.1
 # Offline Data Curation (Jupyter Notebook only)
 pandas==2.2.3
 jupyter==1.1.1
+
+# Test Runner
+pytest==9.1.1
