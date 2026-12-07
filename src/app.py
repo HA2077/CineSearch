@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import string
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -26,6 +27,7 @@ from typing import Any
 
 import customtkinter as ctk
 
+from src.preprocessing import stem_tokens
 from src.rankers import SearchEngine
 
 # --- tokens ---------------------------------------------------------------
@@ -158,6 +160,30 @@ def round_rect(
     return canvas.create_polygon(rect_points(x1, y1, x2, y2, radius), smooth=True, **kw)
 
 
+_MEASURED: dict[tuple[str, str], int] = {}
+
+
+def measure(font: tkfont.Font, text: str) -> int:
+    """Measure ``text`` in ``font``, cached per font resource.
+
+    Every string measurement is a Tcl round trip; laying out ten cards costs
+    ~500 of them, which is the bulk of a render. The same words repeat across
+    results, so a small cache pays for itself.
+
+    Args:
+        font: Font to measure with.
+        text: String to measure.
+
+    Returns:
+        Width in pixels.
+    """
+    key = (font.name, text)
+    cached = _MEASURED.get(key)
+    if cached is None:
+        cached = _MEASURED[key] = font.measure(text)
+    return cached
+
+
 def fit_text(text: str, font: tkfont.Font, width: int) -> str:
     """Truncate ``text`` with an ellipsis so it measures within ``width``.
 
@@ -171,12 +197,12 @@ def fit_text(text: str, font: tkfont.Font, width: int) -> str:
     """
     if width <= 0:
         return ""
-    if font.measure(text) <= width:
+    if measure(font, text) <= width:
         return text
     low, high = 0, len(text)
     while low < high:
         mid = (low + high + 1) // 2
-        if font.measure(text[:mid] + "\u2026") <= width:
+        if measure(font, text[:mid] + "\u2026") <= width:
             low = mid
         else:
             high = mid - 1
@@ -250,7 +276,8 @@ class _Card:
         self.canvas = canvas
         self.fonts = fonts
         self.dim = dim
-        self.fade: list[tuple[int, str, str]] = []
+        self.fade: list[tuple[int | str, str, str]] = []
+        self.tag = ""
 
     def _label(
         self,
@@ -309,17 +336,17 @@ class _Card:
         pad = self.PAD
         x_right = width - pad
         y = top + pad
+        title = result["title"]
 
         body = round_rect(
             canvas, 0, top, width, top + 10, self.RADIUS, fill=SURFACE, outline=HAIRLINE
         )
+        self.tag = f"c{body}"
         self._label(self.PAD, y, f"{rank:02d}", "nw", fonts["rank"], MUTED)
-        divider = canvas.create_line(
-            self.X_DIV, y, self.X_DIV, y + 10, fill=HAIRLINE
-        )
+        divider = canvas.create_line(self.X_DIV, y, self.X_DIV, y + 10, fill=HAIRLINE)
 
-        self._label(self.X_TEXT, y, result["title"], "nw", fonts["title"], TEXT)
-        year_x = self.X_TEXT + fonts["title"].measure(result["title"]) + 10
+        self._label(self.X_TEXT, y, title, "nw", fonts["title"], TEXT)
+        year_x = self.X_TEXT + measure(fonts["title"], title) + 10
         self._label(
             year_x,
             y + fonts["title"].metrics("linespace") - fonts["year"].metrics("linespace"),
@@ -353,7 +380,7 @@ class _Card:
         badge_x = self.X_TEXT
         limit = x_right - self.SCORE_COL
         for text, color in badges:
-            badge_w = fonts["tag"].measure(text) + 16
+            badge_w = measure(fonts["tag"], text) + 16
             if badge_x + badge_w > limit:
                 break
             round_rect(
@@ -378,16 +405,15 @@ class _Card:
             badge_x += badge_w + 6
 
         overview_y = badge_y + self.BADGE_H + 10
-        overview = self._label(
+        overview_h = self._paragraph(
             self.X_TEXT,
             overview_y,
             snippet(result["overview"]),
-            "nw",
             fonts["body"],
+            wrap,
             TEXT_2,
-            width=wrap,
+            result["matched_terms"],
         )
-        overview_h = canvas.bbox(overview)[3] - overview_y
 
         meta_y = overview_y + overview_h + 10
         meta = self._label(
@@ -402,8 +428,94 @@ class _Card:
         bottom = canvas.bbox(meta)[3] + pad
 
         canvas.coords(body, *rect_points(0, top, width, bottom, self.RADIUS))
-        canvas.coords(divider, self.X_DIV, top + pad, self.X_DIV, bottom - pad)
+        canvas.coords(divider, self.X_DIV, y, self.X_DIV, bottom - pad)
         return bottom - top
+
+    def _paragraph(
+        self,
+        x: float,
+        y: float,
+        text: str,
+        font: tkfont.Font,
+        width: int,
+        base: str,
+        terms: list[str],
+    ) -> int:
+        """Draw wrapped text with query terms in the accent colour.
+
+        Canvas text cannot be coloured inline, so the paragraph is laid out word
+        by word and emitted as runs: consecutive words of the same colour share
+        one item. A 45-word overview becomes ~6 items instead of 45, which keeps
+        the whole list under the frame budget.
+
+        Returns:
+            Height of the laid-out paragraph.
+        """
+        words = text.split()
+        stems = stem_tokens(
+            [word.strip(string.punctuation).lower() for word in words]
+        )
+        space = measure(font, " ")
+        line_height = font.metrics("linespace")
+
+        lines: list[list[tuple[str, int, bool]]] = []
+        line: list[tuple[str, int, bool]] = []
+        used = 0
+        for word, stem in zip(words, stems):
+            word_w = measure(font, word)
+            if line and used + word_w > width:
+                lines.append(line)
+                line, used = [], 0
+            used += word_w + (space if line else 0)
+            line.append((word, word_w, stem in terms))
+        if line:
+            lines.append(line)
+        if not lines:
+            return line_height
+
+        plain_tag, match_tag = f"{self.tag}-w", f"{self.tag}-m"
+        for row, row_words in enumerate(lines):
+            row_y = y + row * line_height
+            cursor = x
+            run: list[str] = []
+            run_x, run_match = x, False
+            for word, word_w, matched in row_words:
+                if run and matched != run_match:
+                    self._run(run_x, row_y, run, font, run_match, plain_tag, match_tag, base)
+                    run = []
+                if not run:
+                    run_x, run_match = cursor, matched
+                run.append(word)
+                cursor += word_w + space
+            if run:
+                self._run(run_x, row_y, run, font, run_match, plain_tag, match_tag, base)
+
+        self.fade.append((plain_tag, SURFACE, base))
+        self.fade.append((match_tag, SURFACE, ACCENT))
+        return len(lines) * line_height
+
+    def _run(
+        self,
+        x: float,
+        y: float,
+        words: list[str],
+        font: tkfont.Font,
+        matched: bool,
+        plain_tag: str,
+        match_tag: str,
+        base: str,
+    ) -> None:
+        """Emit one colour run of a wrapped line."""
+        color = ACCENT if matched else base
+        self.canvas.create_text(
+            x,
+            y,
+            text=" ".join(words),
+            anchor="nw",
+            font=font,
+            fill=SURFACE if self.dim else color,
+            tags=(match_tag if matched else plain_tag,),
+        )
 
     def step_fade(self, t: float) -> None:
         """Advance the fade to position ``t`` in ``[0, 1]``."""
@@ -697,11 +809,11 @@ class CineSearchApp(ctk.CTk):
         canvas.create_text(
             x, middle, text="PIPELINE", anchor="w", font=label_font, fill=ACCENT
         )
-        x += label_font.measure("PIPELINE") + 16
+        x += measure(label_font, "PIPELINE") + 16
 
         arrow, dot = "\u2192", "\u00b7"
         gap = 10
-        arrow_w = text_font.measure(arrow) + gap * 2
+        arrow_w = measure(text_font, arrow) + gap * 2
         expanded_text = f"expanded: {expanded}"
         room = width - 16 - x
 
@@ -717,11 +829,11 @@ class CineSearchApp(ctk.CTk):
             return
 
         if (
-            text_font.measure(tokens)
+            measure(text_font, tokens)
             + arrow_w
-            + text_font.measure(stems)
+            + measure(text_font, stems)
             + arrow_w
-            + text_font.measure(expanded_text)
+            + measure(text_font, expanded_text)
             <= room
         ):
             pieces = (
@@ -737,7 +849,7 @@ class CineSearchApp(ctk.CTk):
             shown_stems = fit_text(
                 stems,
                 text_font,
-                space - text_font.measure(shown_tokens) - gap * 2,
+                space - measure(text_font, shown_tokens) - gap * 2,
             )
             pieces = (
                 (shown_tokens, TEXT_2, gap),
@@ -749,7 +861,7 @@ class CineSearchApp(ctk.CTk):
             canvas.create_text(
                 x, middle, text=piece, anchor="w", font=text_font, fill=color
             )
-            x += text_font.measure(piece) + extra
+            x += measure(text_font, piece) + extra
 
     def _build_results_header(self) -> None:
         """Add the results heading and the live result count."""
@@ -867,7 +979,7 @@ class CineSearchApp(ctk.CTk):
         row: list[tuple[str, int]] = []
         used = 0
         for text in EXAMPLES:
-            chip_w = chip_font.measure(text) + 28
+            chip_w = measure(chip_font, text) + 28
             if row and used + chip_w + 10 > width - 80:
                 rows.append(row)
                 row, used = [], 0
