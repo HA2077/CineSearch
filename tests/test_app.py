@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from src.app import ease_out, field_breakdown, mix, snippet, trace_parts
+from src.app import field_breakdown, mix, snippet, trace_parts
 
 
 class FormattingTests(unittest.TestCase):
@@ -53,13 +53,6 @@ class ColourTests(unittest.TestCase):
         self.assertEqual(mix("#000000", "#ffffff", 0.0), "#000000")
         self.assertEqual(mix("#000000", "#ffffff", 1.0), "#ffffff")
         self.assertEqual(mix("#0a0b0d", "#111419", 0.5), "#0e1013")
-
-    def test_ease_out_is_monotonic_and_bounded(self) -> None:
-        """Verify the entrance easing starts at 0 and ends at 1."""
-        self.assertEqual(ease_out(0.0), 0.0)
-        self.assertEqual(ease_out(1.0), 1.0)
-        self.assertLess(ease_out(0.5), 0.9)
-        self.assertGreater(ease_out(0.5), 0.5)
 
 
 if __name__ == "__main__":

@@ -9,9 +9,8 @@ panels, one accent used only for state, mono metadata, and the drifting
 constellation behind the empty screen. Motion is the loader's ``LerpRate``
 model, not fixed durations.
 
-The result list and the text field are canvas items rather than widgets, for
-two reasons: scrolling child windows on Windows tears, and a canvas field can
-animate its caret the way the loader does.
+The result list is canvas items rather than widgets: scrolling child windows on
+Windows tears, and one canvas keeps the wheel and the scrollbar cheap.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ from __future__ import annotations
 import ctypes
 import os
 import string
-import tempfile
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -44,10 +42,8 @@ INK = "#141414"
 # --- motion (ZingyHook loader tokens) -------------------------------------
 FRAME_MS = 16
 WHEEL_PX = 46
-LERP_RATE = 6.0  # colour, fill and opacity
+HOVER_RATE = 16.0  # button and chip fills
 CARET_RATE = 20.0  # carets and indicators
-RISE_PX = 8
-RISE_MS = 180
 
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
 SETUPS = (
@@ -102,17 +98,12 @@ def mix(start: str, end: str, t: float) -> str:
     return "#%02x%02x%02x" % tuple(round(a + (b - a) * t) for a, b in pairs)
 
 
-def ease_out(t: float) -> float:
-    """Decelerating easing curve for entrances."""
-    return 1 - (1 - t) ** 3
-
-
 def lerp_rate(value: float, target: float, dt: float, rate: float) -> float:
     """Step ``value`` toward ``target`` the way the ZingyHook loader does.
 
     The loader animates with a rate rather than a fixed duration:
-    ``value += (target - value) * min(1, dt * rate)``. Rate 6 is the house value
-    for colour and fill, 10 for page changes and 20 for carets.
+    ``value += (target - value) * min(1, dt * rate)``. Sixteen is the hover
+    rate here, twenty the caret rate.
     """
     if dt <= 0:
         return value
@@ -458,222 +449,12 @@ class _Row:
         )
 
 
-class _Field(tk.Canvas):
-    """Text field with the loader's animated caret and border."""
-
-    HEIGHT = 54
-    RADIUS = 4
-    PAD_X = 16
-
-    def __init__(
-        self,
-        parent: Any,
-        font: tkfont.Font,
-        placeholder: str,
-        command: Any,
-    ) -> None:
-        """Create the field.
-
-        Args:
-            parent: Frame that owns it.
-            font: Entry font.
-            placeholder: Shown while the field is empty and unfocused.
-            command: Called on Return.
-        """
-        super().__init__(
-            parent, height=self.HEIGHT, bg=BG, highlightthickness=0, bd=0,
-            takefocus=1, cursor="xterm",
-        )
-        self.font = font
-        self.placeholder = placeholder
-        self.command = command
-        self.text = ""
-        self.caret = 0
-        self.focus_level = 0.0
-        self.caret_x = 0.0
-        self.caret_target = 0.0
-        self._job: str | None = None
-        self._blink_on = True
-        self.bind("<Configure>", lambda _e: self._draw())
-        self.bind("<FocusIn>", self._focus_in)
-        self.bind("<FocusOut>", self._focus_out)
-        self.bind("<Button-1>", self._clicked)
-        self.bind("<Key>", self._key)
-        self.bind("<Control-a>", lambda _e: self._select_all())
-        self.bind("<Control-v>", lambda _e: self._paste())
-        self.bind("<Control-c>", lambda _e: self._copy())
-        self.bind("<Control-x>", lambda _e: self._cut())
-        self.after(120, self.focus_set)
-
-    # --- public ----------------------------------------------------------
-    def get(self) -> str:
-        """Return the typed text."""
-        return self.text
-
-    def set_text(self, text: str) -> None:
-        """Replace the text and put the caret at the end."""
-        self.text = text
-        self.caret = len(text)
-        self._caret_to_caret()
-        self.caret_x = self.caret_target
-        self._draw()
-
-    def clear(self) -> None:
-        """Empty the field."""
-        self.text = ""
-        self.caret = 0
-        self._caret_to_caret()
-        self._draw()
-
-    # --- focus and caret -------------------------------------------------
-    def _focus_in(self, _event: Any = None) -> None:
-        self._blink_on = True
-        self._start()
-
-    def _focus_out(self, _event: Any = None) -> None:
-        self._start()
-
-    def _px(self, index: int) -> float:
-        return self.PAD_X + measure(self.font, self.text[:index])
-
-    def _caret_to_caret(self) -> None:
-        self.caret_target = self._px(self.caret)
-
-    def _clicked(self, event: Any) -> None:
-        self.focus_set()
-        offset = event.x - self.PAD_X
-        index = 0
-        while index < len(self.text) and measure(self.font, self.text[: index + 1]) <= offset:
-            index += 1
-        self.caret = index
-        self._caret_to_caret()
-        self._draw()
-
-    def _start(self) -> None:
-        if self._job is None:
-            self._last = time.perf_counter()
-            self._job = self.after(FRAME_MS, self._tick)
-
-    def _tick(self) -> None:
-        now = time.perf_counter()
-        dt = now - self._last
-        self._last = now
-        changed = False
-        if self.caret_x != self.caret_target:
-            self.caret_x = lerp_rate(self.caret_x, self.caret_target, dt, CARET_RATE)
-            changed = True
-        target_focus = 1.0 if self.focus_get() == self else 0.0
-        if self.focus_level != target_focus:
-            self.focus_level = lerp_rate(self.focus_level, target_focus, dt, LERP_RATE)
-            changed = True
-        blink = (now % 1.2) < 0.8
-        if blink != self._blink_on:
-            self._blink_on = blink
-            changed = True
-        if changed:
-            self._draw()
-        settled = (
-            self.caret_x == self.caret_target and self.focus_level == target_focus
-        )
-        if self.focus_get() == self or not settled:
-            self._job = self.after(33, self._tick)
-        else:
-            self._job = None
-
-    # --- editing ---------------------------------------------------------
-    def _key(self, event: Any) -> str:
-        key = event.keysym
-        if key in ("Return", "KP_Enter"):
-            self.command()
-            return "break"
-        if key == "BackSpace":
-            if self.caret:
-                self.text = self.text[: self.caret - 1] + self.text[self.caret :]
-                self.caret -= 1
-        elif key == "Delete":
-            self.text = self.text[: self.caret] + self.text[self.caret + 1 :]
-        elif key == "Left":
-            self.caret = max(0, self.caret - 1)
-        elif key == "Right":
-            self.caret = min(len(self.text), self.caret + 1)
-        elif key == "Home":
-            self.caret = 0
-        elif key == "End":
-            self.caret = len(self.text)
-        elif event.char and event.char.isprintable():
-            self.text = self.text[: self.caret] + event.char + self.text[self.caret :]
-            self.caret += len(event.char)
-        else:
-            return ""
-        self._caret_to_caret()
-        self._blink_on = True
-        self._draw()
-        return "break"
-
-    def _paste(self) -> str:
-        try:
-            clip = self.clipboard_get()
-        except tk.TclError:
-            return "break"
-        self.text = self.text[: self.caret] + clip + self.text[self.caret :]
-        self.caret += len(clip)
-        self._caret_to_caret()
-        self._draw()
-        return "break"
-
-    def _copy(self) -> str:
-        return "break"
-
-    def _cut(self) -> str:
-        return "break"
-
-    def _select_all(self) -> str:
-        self.caret = len(self.text)
-        self._caret_to_caret()
-        self._draw()
-        return "break"
-
-    # --- drawing ---------------------------------------------------------
-    def _draw(self) -> None:
-        canvas = self
-        width, height = canvas.winfo_width(), canvas.winfo_height()
-        if width <= 1:
-            return
-        canvas.delete("all")
-        border = mix(HAIRLINE, ACCENT, self.focus_level)
-        round_rect(
-            canvas, 0.5, 0.5, width - 0.5, height - 0.5, self.RADIUS,
-            smooth=False, fill=SURFACE, outline=border,
-        )
-        middle = height / 2
-        focused = self.focus_get() == self
-        if self.text:
-            offset = max(0.0, self.caret_x - (width - self.PAD_X * 2))
-            canvas.create_text(
-                self.PAD_X - offset, middle, text=self.text, anchor="w",
-                font=self.font, fill=TEXT,
-            )
-            caret_x = self.caret_x - offset
-        else:
-            caret_x = self.PAD_X
-            canvas.create_text(
-                self.PAD_X, middle, text=self.placeholder, anchor="w",
-                font=self.font, fill=MUTED,
-            )
-        if self.text and focused and self._blink_on:
-            canvas.create_line(
-                caret_x + 0.5, middle - self.font.metrics("linespace") / 2,
-                caret_x + 0.5, middle + self.font.metrics("linespace") / 2,
-                fill=TEXT, width=1,
-            )
-
-
 class _Button(tk.Canvas):
     """Loader-style primary button: hairline plate that fills with accent on hover."""
 
     HEIGHT = 54
     RADIUS = 2
-    RATE = LERP_RATE
+    RATE = HOVER_RATE
 
     def __init__(self, parent: Any, label: str, command: Any, font: tkfont.Font) -> None:
         """Create the button."""
@@ -781,25 +562,20 @@ class _Scrollbar(tk.Canvas):
         self.command("moveto", min(max(event.y / height, 0.0), 1.0))
 
 
-class _Constellation:
-    """The launcher's drifting particle field, drawn behind the placeholder.
+class _Backdrop:
+    """The loader's drifting constellation over a flat, softly fogged plate.
 
-    Two layers. A static star map is drawn once per size: the loader's
-    background is a dense web, and moving that many items would tie the canvas
-    to the frame clock. On top of it, a few dozen particles drift and relink,
-    which is the part that actually needs a tick.
+    Ported from ``Ui::DrawConstellation``: particles drift at 24 px/s, bounce
+    off the edges (flipping the other axis too), and link to every neighbour
+    inside the link radius with an alpha that falls off with the distance.
     """
 
-    COUNT = 32
-    SPEED = 16.0
-    LINK = 64.0
-    NEAR = 26.0
-    DOT_ALPHA = 0.34
-    LINE_ALPHA = 0.38
-    FRAME_MS = 110
-    STARS = 110
-    WEBS = 130
-    WEB_LINK = 96.0
+    COUNT = 72
+    SPEED = 14.0
+    LINK = 74.0
+    DOT_ALPHA = 0.30
+    LINE_ALPHA = 0.40
+    FRAME_MS = 120
 
     def __init__(self, canvas: tk.Canvas, motion: bool) -> None:
         """Create the field owner without drawing anything yet."""
@@ -811,21 +587,17 @@ class _Constellation:
         self.dots: list[int] = []
         self.lines: list[int] = []
         self.buckets: list[int] = []
+        self.tints: list[str] = []
         self.last = 0.0
 
     def start(self, width: float, height: float) -> None:
-        """Draw the star map, then start drifting if motion is allowed."""
-        if self.job is not None and self.size == (width, height):
-            return
+        """Place the fog and the particles, then tick if motion is allowed."""
         if self.size == (width, height) and self.canvas.find_withtag("sky"):
             return
         self.stop()
         self.canvas.delete("sky")
         self.size = (width, height)
         if width < 160 or height < 120:
-            return
-        self._star_map(width, height)
-        if not self.motion:
             return
         state = 0x5EEDC0DE
 
@@ -838,133 +610,38 @@ class _Constellation:
 
         self.parts = []
         for _ in range(self.COUNT):
+            x = rnd() / 65535 * width
+            y = rnd() / 65535 * height
             self.parts.append(
                 [
-                    rnd() / 65535 * width,
-                    rnd() / 65535 * height,
+                    x,
+                    y,
                     1.0 if rnd() & 1 else -1.0,
                     1.0 if rnd() & 1 else -1.0,
                 ]
             )
-        dot_color = mix(BG, TEXT_2, self.DOT_ALPHA)
+        dot_colour = mix(BG, TEXT_2, self.DOT_ALPHA)
         self.dots = [
             self.canvas.create_oval(
-                x - 1.5, y - 1.5, x + 1.5, y + 1.5,
-                fill=dot_color, outline="", tags=("sky",),
+                x - 1.6, y - 1.6, x + 1.6, y + 1.6,
+                fill=dot_colour, outline="", tags=("sky",),
             )
             for x, y, _dx, _dy in self.parts
         ]
-        self.tints = [mix(BG, TEXT_2, self.LINE_ALPHA * step / 3) for step in range(4)]
+        self.tints = [
+            mix(BG, TEXT_2, self.LINE_ALPHA * (1.0 - 0.75 * step / (self.COUNT * 2)))
+            for step in range(self.COUNT * 2)
+        ]
         self.lines = [
             self.canvas.create_line(
-                0, 0, 0, 0, fill=self.tints[1], tags=("sky",), state="hidden"
+                0, 0, 0, 0, fill=tint, tags=("sky",), state="hidden"
             )
-            for _ in range(self.COUNT + 10)
+            for tint in self.tints
         ]
         self.buckets = [-1] * len(self.lines)
         self.last = time.perf_counter()
-        self.job = self.canvas.after(self.FRAME_MS, self._tick)
-
-    def _star_map(self, width: float, height: float) -> None:
-        """Rasterise the fixed layer into one image item.
-
-        Tk repaints every canvas item that overlaps a moved item's old and new
-        boxes, and a drifting dot dirties most of the canvas. A dense web as
-        separate items therefore costs more than the animation itself, so the
-        fixed layer is rasterised once and drawn as a single image.
-        """
-        w, h = int(width), int(height)
-        state = 0x51A7F00D
-
-        def rnd() -> int:
-            nonlocal state
-            state ^= (state << 13) & 0xFFFFFFFF
-            state ^= state >> 17
-            state ^= (state << 5) & 0xFFFFFFFF
-            return state & 0xFFFF
-
-        def rgb(colour: str) -> bytes:
-            return bytes.fromhex(colour[1:])
-
-        points = [(rnd() / 65535 * width, rnd() / 65535 * height) for _ in range(self.STARS)]
-        # Keep the middle clear so the star web never strikes through the copy.
-        half_w = min(480.0, width * 0.42)
-        cx, cy = width / 2, height / 2
-        left, right, top, bottom = cx - half_w, cx + half_w, cy - 120, cy + 120
-
-        def clear(x: float, y: float) -> bool:
-            return not (left < x < right and top < y < bottom)
-
-        points = [point for point in points if clear(*point)]
-        pixels = bytearray(rgb(BG) * (w * h))
-        node, link, ring = rgb(mix(BG, TEXT_2, 0.22)), rgb(mix(BG, TEXT_2, 0.13)), rgb(
-            mix(BG, TEXT_2, 0.3)
-        )
-
-        def put(x: float, y: float, colour: bytes) -> None:
-            if 0 <= x < w and 0 <= y < h:
-                start = (int(y) * w + int(x)) * 3
-                pixels[start : start + 3] = colour
-
-        def line(x0: float, y0: float, x1: float, y1: float, colour: bytes) -> None:
-            x0, y0, x1, y1 = int(x0), int(y0), int(x1), int(y1)
-            dx, dy = abs(x1 - x0), -abs(y1 - y0)
-            sx = 1 if x0 < x1 else -1
-            sy = 1 if y0 < y1 else -1
-            err = dx + dy
-            while True:
-                put(x0, y0, colour)
-                if x0 == x1 and y0 == y1:
-                    return
-                double = 2 * err
-                if double >= dy:
-                    err += dy
-                    x0 += sx
-                if double <= dx:
-                    err += dx
-                    y0 += sy
-
-        for x, y in points:
-            put(x, y, node)
-        drawn = 0
-        for index, (x, y) in enumerate(points):
-            if drawn >= self.WEBS:
-                break
-            near = sorted(
-                (
-                    ((x - ox) ** 2 + (y - oy) ** 2) ** 0.5,
-                    ox,
-                    oy,
-                )
-                for ox, oy in points[index + 1 :]
-                if abs(ox - x) < self.WEB_LINK and abs(oy - y) < self.WEB_LINK
-            )[:2]
-            for distance, ox, oy in near:
-                if distance > self.WEB_LINK or not clear(
-                    (x + ox) / 2, (y + oy) / 2
-                ):
-                    continue
-                line(x, y, ox, oy, link)
-                drawn += 1
-                if drawn >= self.WEBS:
-                    break
-        ring_points = (
-            (4, 0), (3, 2), (2, 3), (0, 4), (-2, 3), (-3, 2),
-            (-4, 0), (-3, -2), (-2, -3), (0, -4), (2, -3), (3, -2),
-        )
-        for x, y in points[:: max(1, len(points) // 6)][:6]:
-            for dx, dy in ring_points:
-                put(x + dx, y + dy, ring)
-
-        path = os.path.join(tempfile.gettempdir(), f"cinesearch-sky-{os.getpid()}.ppm")
-        with open(path, "wb") as handle:
-            handle.write(b"P6\n%d %d\n255\n" % (w, h))
-            handle.write(pixels)
-        try:
-            self.image = tk.PhotoImage(file=path)
-        finally:
-            os.remove(path)
-        self.canvas.create_image(0, 0, anchor="nw", image=self.image, tags=("sky",))
+        if self.motion:
+            self.job = self.canvas.after(self.FRAME_MS, self._tick)
 
     def stop(self) -> None:
         """Stop ticking; the items are left for the next canvas clear."""
@@ -972,58 +649,66 @@ class _Constellation:
             self.canvas.after_cancel(self.job)
             self.job = None
 
+    def resume(self) -> None:
+        """Restart the drift after the window regains focus."""
+        if (
+            self.job is None
+            and self.motion
+            and self.size[0] > 1
+            and self.canvas.find_withtag("sky")
+        ):
+            self.last = time.perf_counter()
+            self.job = self.canvas.after(self.FRAME_MS, self._tick)
+
     def _tick(self) -> None:
         """Advance the field one frame."""
         self.job = None
         now = time.perf_counter()
-        dt = min(0.05, now - self.last)
+        dt = min(0.12, now - self.last)
         self.last = now
         width, height = self.size
         step = self.SPEED * dt
-        radius = 1.5
+        radius = 2.6
         for part in self.parts:
             part[0] += part[2] * step
             part[1] += part[3] * step
-            if part[0] < radius or part[0] > width - radius:
+            if part[0] - radius < 0 or part[0] + radius > width:
                 part[2] = -part[2]
-                part[0] = min(max(part[0], radius), width - radius)
-            if part[1] < radius or part[1] > height - radius:
+                part[3] = -1.0 if (int(part[1]) >> 1) & 1 else 1.0
+            if part[1] - radius < 0 or part[1] + radius > height:
                 part[3] = -part[3]
-                part[1] = min(max(part[1], radius), height - radius)
+                part[2] = -1.0 if (int(part[0]) >> 1) & 1 else 1.0
+            part[0] = min(max(part[0], radius), width - radius)
+            part[1] = min(max(part[1], radius), height - radius)
         for dot, (x, y, _dx, _dy) in zip(self.dots, self.parts):
-            self.canvas.coords(dot, x - radius, y - radius, x + radius, y + radius)
+            self.canvas.coords(dot, x - 1.6, y - 1.6, x + 1.6, y + 1.6)
 
         pairs: list[tuple[float, int, int]] = []
         parts = self.parts
-        link = self.LINK
         for i, a in enumerate(parts):
-            ax, ay = a[0], a[1]
             for j in range(i + 1, len(parts)):
                 b = parts[j]
-                dx, dy = b[0] - ax, b[1] - ay
+                dx, dy = b[0] - a[0], b[1] - a[1]
                 distance = (dx * dx + dy * dy) ** 0.5
-                if distance <= link:
+                if distance <= self.LINK:
                     pairs.append((distance, i, j))
         pairs.sort()
 
-        span = link - self.NEAR
         for index, item in enumerate(self.lines):
             if index >= len(pairs):
                 if self.buckets[index] != -1:
                     self.canvas.itemconfigure(item, state="hidden")
                     self.buckets[index] = -1
                 continue
-            distance, i, j = pairs[index]
+            _distance, i, j = pairs[index]
             a, b = parts[i], parts[j]
             self.canvas.coords(item, a[0], a[1], b[0], b[1])
-            bucket = 3 if distance <= self.NEAR else int((1.0 - (distance - self.NEAR) / span) * 3)
-            if bucket != self.buckets[index]:
-                self.canvas.itemconfigure(
-                    item, fill=self.tints[bucket], state="normal"
-                )
-                self.buckets[index] = bucket
+            # Slots are filled nearest-first, so the tint baked in at creation
+            # already encodes the distance falloff; only the tail changes state.
+            if self.buckets[index] == -1:
+                self.canvas.itemconfigure(item, state="normal")
+            self.buckets[index] = 1
         self.job = self.canvas.after(self.FRAME_MS, self._tick)
-
 
 class CineSearchApp(ctk.CTk):
     """Dark-mode search window: fields, pipeline strip and a result list."""
@@ -1152,11 +837,21 @@ class CineSearchApp(ctk.CTk):
         bar.grid(row=1, column=0, sticky="ew", padx=36, pady=(28, 0))
         bar.grid_columnconfigure(0, weight=1)
 
-        self.query = _Field(
-            bar, self.fonts["field"], "Describe a movie or series plot\u2026",
-            self._on_search,
+        self.query = ctk.CTkEntry(
+            bar,
+            height=54,
+            corner_radius=4,
+            fg_color=SURFACE,
+            border_width=1,
+            border_color=HAIRLINE,
+            text_color=TEXT,
+            placeholder_text="Describe a movie or series plot\u2026",
+            placeholder_text_color=MUTED,
+            font=self._ctk_font(16),
         )
         self.query.grid(row=0, column=0, sticky="ew", padx=(0, 14))
+        self.query.bind("<Return>", self._on_search)
+        self.query.bind("<KP_Enter>", self._on_search)
 
         self.launch = _Button(bar, "SEARCH", self._on_search, self.fonts["button"])
         self.launch.configure(width=180)
@@ -1203,7 +898,12 @@ class CineSearchApp(ctk.CTk):
             self.menus.append(menu)
 
     def _style_dropdown(self, menu: Any) -> None:
-        """Strip the native white menu border CTk leaves on the dropdown."""
+        """Strip the native menu border and draw a crisp chevron on the button.
+
+        CTk's arrow is a three-point line with ``width = size / 3`` and round
+        caps, which reads as a soft blob. The replacement keeps the same
+        geometry at 2 px with butt caps, so the edges stay sharp at any scale.
+        """
         try:
             popup = menu._dropdown_menu
 
@@ -1212,6 +912,28 @@ class CineSearchApp(ctk.CTk):
 
             popup._configure_menu_for_platforms = flatten
             flatten()
+        except AttributeError:
+            pass
+
+        def chevron(x: float, y: float, size: float) -> bool:
+            canvas = menu._canvas
+            if not canvas.find_withtag("dropdown_arrow"):
+                canvas.create_line(
+                    0, 0, 0, 0, tags="dropdown_arrow",
+                    width=2, capstyle=tk.BUTT, joinstyle=tk.MITER,
+                )
+            half, rise = 5.0, 2.6
+            canvas.coords(
+                "dropdown_arrow",
+                x - half, y - rise,
+                x, y + rise,
+                x + half, y - rise,
+            )
+            canvas.itemconfigure("dropdown_arrow", fill=MUTED, width=2)
+            return False
+
+        try:
+            menu._draw_engine.draw_dropdown_arrow = chevron
         except AttributeError:
             pass
 
@@ -1323,7 +1045,9 @@ class CineSearchApp(ctk.CTk):
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
 
         self.results: list[dict[str, Any]] = []
-        self.sky = _Constellation(self.canvas, self.motion)
+        self.sky = _Backdrop(self.canvas, self.motion)
+        self.bind("<Deactivate>", lambda _e: self.sky.stop(), add="+")
+        self.bind("<Activate>", lambda _e: self.sky.resume(), add="+")
         self._chips: dict[int, list[float]] = {}
         self._chip_job: str | None = None
         self.phase = "start"
@@ -1384,7 +1108,7 @@ class CineSearchApp(ctk.CTk):
         self._render(results)
         return "break"
 
-    def _render(self, results: list[dict[str, Any]], animate: bool = True) -> None:
+    def _render(self, results: list[dict[str, Any]]) -> None:
         """Draw the result list, or the placeholder when there are none."""
         self.results = results
         self.canvas.delete("content")
@@ -1398,8 +1122,6 @@ class CineSearchApp(ctk.CTk):
             self.canvas.configure(scrollregion=(0, 0, width, max(1, self._canvas_h)))
             self.canvas.yview_moveto(0)
             self._sync_scroll()
-            if animate:
-                self._reveal_placeholder()
             return
 
         self.sky.stop()
@@ -1534,7 +1256,7 @@ class CineSearchApp(ctk.CTk):
         self._chip_job = None
         live: dict[int, list[float]] = {}
         for item, (value, target) in self._chips.items():
-            value = lerp_rate(value, target, FRAME_MS / 1000, LERP_RATE)
+            value = lerp_rate(value, target, FRAME_MS / 1000, HOVER_RATE)
             try:
                 self.canvas.itemconfigure(item, outline=mix(HAIRLINE, ACCENT, value))
             except tk.TclError:
@@ -1547,29 +1269,10 @@ class CineSearchApp(ctk.CTk):
 
     def _run_example(self, text: str) -> None:
         """Put an example query in the field and run it."""
-        self.query.set_text(text)
+        self.query.delete(0, "end")
+        self.query.insert(0, text)
         self.query.focus_set()
         self._on_search()
-
-    def _reveal_placeholder(self) -> None:
-        """Rise and settle the placeholder the way the loader opens a modal."""
-        if not self.motion:
-            return
-        canvas = self.canvas
-        canvas.move("ph", 0, RISE_PX)
-        offset = [float(RISE_PX)]
-        started = time.perf_counter()
-
-        def step() -> None:
-            progress = min(1.0, (time.perf_counter() - started) * 1000 / RISE_MS)
-            eased = ease_out(progress)
-            target = RISE_PX * (1.0 - eased)
-            canvas.move("ph", 0, target - offset[0])
-            offset[0] = target
-            if progress < 1.0:
-                self.after(FRAME_MS, step)
-
-        step()
 
     def _sync_scroll(self) -> None:
         """Show the scrollbar only when the list is taller than the viewport."""
@@ -1584,7 +1287,7 @@ class CineSearchApp(ctk.CTk):
         self._canvas_h = event.height
         if self._first_layout and event.width > 50:
             self._first_layout = False
-            self._render([], animate=True)
+            self._render([])
             return
         if event.width == self._canvas_w:
             if not self.results and self._redraw_job is None:
@@ -1598,7 +1301,7 @@ class CineSearchApp(ctk.CTk):
     def _redraw(self) -> None:
         """Re-render the current results after a width change."""
         self._redraw_job = None
-        self._render(self.results, animate=False)
+        self._render(self.results)
 
     def _on_wheel(self, event: Any) -> str | None:
         """Scroll the list when the pointer is over it."""
@@ -1622,7 +1325,7 @@ class CineSearchApp(ctk.CTk):
 
     def _on_shortcut(self, _event: Any) -> str | None:
         """Focus the query field when ``/`` is pressed outside a text field."""
-        if isinstance(self.focus_get(), (_Field, tk.Entry, tk.Text)):
+        if isinstance(self.focus_get(), (tk.Entry, tk.Text)):
             return None
         self.query.focus_set()
         return "break"
@@ -1631,7 +1334,7 @@ class CineSearchApp(ctk.CTk):
         """Clear the query and return to the start state."""
         if not self.query.get():
             return None
-        self.query.clear()
+        self.query.delete(0, "end")
         self._on_search()
         return "break"
 
