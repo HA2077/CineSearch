@@ -7,9 +7,9 @@
 
 To showcase core Information Retrieval (IR) concepts clearly while delivering a polished standalone `.exe`, CineSearch uses a clean separation between **offline dataset/index building** and **online desktop retrieval**:
 
-* **Catalog Scale & Mix (~1,000 Entries):**
-  * **~750–800 Hollywood / International Blockbusters & Iconic Series** (e.g., *Breaking Bad*, *Inception*, *The Dark Knight*) sourced from Kaggle TMDB CSV dumps (`original_language == 'en'`, sorted by `vote_count`).
-  * **~200–250 Classic & Modern Egyptian Movies & TV Series** (e.g., *El-Feel El-Azraq*, *El-Kabeer Awi*, *Sabe' Gar*, *Bab El-Hadid*, *Kira & El Gin*) filtered from Kaggle TMDB dumps via `original_language == 'ar'` + `origin_country == 'EG'` (or production country Egypt) using their **English titles and English overviews**.
+* **Catalog Scale & Mix (~2,000 Entries):**
+  * **~1,450 Hollywood / International Blockbusters & Iconic Series** (e.g., *Breaking Bad*, *Inception*, *The Dark Knight*) sourced from Kaggle TMDB CSV dumps (`original_language == 'en'`, sorted by `vote_count`).
+  * **~550 Classic & Modern Egyptian Movies & TV Series** (e.g., *El-Feel El-Azraq*, *El-Kabeer Awi*, *Sabe' Gar*, *Bab El-Hadid*, *Kira & El Gin*) filtered from Kaggle TMDB dumps via `original_language == 'ar'` + `origin_country == 'EG'` (or production country Egypt) using their **English titles and English overviews**.
 
 * **Modern Desktop GUI (`CustomTkinter`):**
   * Replaces legacy `tkinter` with **CustomTkinter** for a clean dark-mode, card-based cinema search interface that compiles cleanly with PyInstaller (`--onefile`) without heavy Chromium bloat.
@@ -29,7 +29,7 @@ To showcase core Information Retrieval (IR) concepts clearly while delivering a 
 CineSearch/
 ├── data/
 │   ├── raw/                     # Raw Kaggle CSV dumps (ignored via .gitignore)
-│   ├── catalog.json             # Final cleaned 1,000-entry JSON dataset
+│   ├── catalog.json             # Final cleaned ~2,000-entry JSON dataset
 │   ├── synonyms.json            # Domain & cultural plot-synonym dictionary
 │   └── qrels.json               # 25–30 test queries + binary ground-truth labels
 ├── notebooks/
@@ -54,5 +54,5 @@ CineSearch/
 
 | Date | Milestone | Required Deliverables |
 | :--- | :--- | :--- |
-| **Dec 8, 2026** | **50% Check-in** | `catalog.json` (~1,000 Hollywood + Egyptian titles), `preprocessing.py`, `indexer.py` (`index.pkl`), and working `CustomTkinter` GUI with baseline search |
+| **Dec 8, 2026** | **50% Check-in** | `catalog.json` (~2,000 Hollywood + Egyptian titles), `preprocessing.py`, `indexer.py` (`index.pkl`), and working `CustomTkinter` GUI with baseline search |
 | **Dec 15, 2026** | **Final Submission** | Packaged `CineSearch.exe`, full source code, `qrels.json`, evaluation tables (Precision, Recall, P@5 across 3 setups $\times$ 2 models), and final report |
