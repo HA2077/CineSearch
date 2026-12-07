@@ -42,11 +42,14 @@ ACCENT = "#E7B24F"
 ACCENT_HI = "#F2C46B"
 ACCENT_DIM = "#33290F"
 
-MOTION_MS = 190
 STAGGER_MS = 26
 FRAME_MS = 16
 CARD_GAP = 12
 WHEEL_PX = 60
+PAGE_FADE = 0.72  # page changes land at 72 % opacity and settle, per the brand guide
+LERP_RATE = 6.0  # the loader's colour/fill/opacity rate
+RISE_PX = 8  # modal entrance: 8 px rise
+RISE_MS = 180
 
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
 SETUPS = (
@@ -232,6 +235,29 @@ def ease_out(t: float) -> float:
     return 1 - (1 - t) ** 3
 
 
+def lerp_rate(value: float, target: float, dt: float, rate: float) -> float:
+    """Step ``value`` toward ``target`` the way the ZingyHook loader does.
+
+    The loader animates with a rate rather than a fixed duration:
+    ``value += (target - value) * min(1, dt * rate)``. Rate 6 is the house value
+    for colour, fill and opacity transitions (it settles in ~160 ms) and 20 is
+    reserved for carets.
+
+    Args:
+        value: Current value.
+        target: Value to approach.
+        dt: Seconds since the previous frame.
+        rate: Settling rate; higher is faster.
+
+    Returns:
+        The next value, snapped to ``target`` once close enough.
+    """
+    if dt <= 0:
+        return value
+    value += (target - value) * min(1.0, dt * rate)
+    return target if abs(target - value) < 0.0005 else value
+
+
 def reduced_motion() -> bool:
     """Report whether the OS animation setting is turned off.
 
@@ -304,7 +330,7 @@ class _Card:
             text=text,
             anchor=anchor,
             font=font,
-            fill=start if self.dim else final,
+            fill=mix(start, final, PAGE_FADE) if self.dim else final,
             **options,
         )
         self.fade.append((item, start, final))
@@ -519,7 +545,7 @@ class _Card:
             text=" ".join(words),
             anchor="nw",
             font=font,
-            fill=SURFACE if self.dim else color,
+            fill=mix(SURFACE, color, PAGE_FADE) if self.dim else color,
             tags=(match_tag if matched else plain_tag,),
         )
 
@@ -587,6 +613,148 @@ class _Scrollbar(tk.Canvas):
         self.command("moveto", min(max(event.y / height, 0.0), 1.0))
 
 
+class _Constellation:
+    """The launcher's drifting particle field, drawn under the placeholder.
+
+    Same algorithm as ``Ui::DrawConstellation`` in the loader: a seeded xorshift
+    places the dots, they travel at a fixed pixel rate, bounce off the edges, and
+    draw a line to any neighbour inside the link radius with an alpha falloff.
+    Tk has no alpha channel, so the alphas are pre-blended against the background.
+    """
+
+    COUNT = 22
+    SPEED = 16.0
+    LINK = 56.0
+    NEAR = 22.0
+    DOT_ALPHA = 0.22
+    LINE_ALPHA = 0.34
+    FRAME_MS = 66
+    BUCKETS = 3
+
+    def __init__(self, canvas: tk.Canvas, motion: bool) -> None:
+        """Create the field owner without drawing anything yet."""
+        self.canvas = canvas
+        self.motion = motion
+        self.job: str | None = None
+        self.size = (0, 0)
+        self.parts: list[list[float]] = []
+        self.dots: list[int] = []
+        self.lines: list[int] = []
+        self.last = 0.0
+
+    def start(self, width: float, height: float) -> None:
+        """Place the particles and begin ticking, if motion is allowed."""
+        if self.job is not None and self.size == (width, height):
+            return
+        self.stop()
+        if not self.motion or width < 120 or height < 120:
+            return
+        self.size = (width, height)
+        state = 0x5EEDC0DE
+
+        def rnd() -> int:
+            nonlocal state
+            state ^= (state << 13) & 0xFFFFFFFF
+            state ^= state >> 17
+            state ^= (state << 5) & 0xFFFFFFFF
+            return state & 0xFFFF
+
+        self.parts = []
+        for _ in range(self.COUNT):
+            self.parts.append(
+                [
+                    rnd() / 65535 * width,
+                    rnd() / 65535 * height,
+                    1.0 if rnd() & 1 else -1.0,
+                    1.0 if rnd() & 1 else -1.0,
+                ]
+            )
+        dot_color = mix(BG, ACCENT, self.DOT_ALPHA)
+        self.dots = [
+            self.canvas.create_oval(
+                x - 1.6, y - 1.6, x + 1.6, y + 1.6,
+                fill=dot_color, outline="", tags=("sky",),
+            )
+            for x, y, _dx, _dy in self.parts
+        ]
+        self.tints = [
+            mix(BG, ACCENT, self.LINE_ALPHA * step / (self.BUCKETS - 1))
+            for step in range(self.BUCKETS)
+        ]
+        self.lines = [
+            self.canvas.create_line(
+                0, 0, 0, 0, fill=self.tints[-1],
+                tags=("sky",), state="hidden",
+            )
+            for _ in range(self.COUNT * 2)
+        ]
+        self.buckets = [-1] * len(self.lines)
+        self.canvas.tag_lower("sky")
+        self.last = time.perf_counter()
+        self.job = self.canvas.after(self.FRAME_MS, self._tick)
+
+    def stop(self) -> None:
+        """Stop ticking; the items are left for the next canvas clear."""
+        if self.job is not None:
+            self.canvas.after_cancel(self.job)
+            self.job = None
+
+    def _tick(self) -> None:
+        """Advance the field one frame."""
+        self.job = None
+        now = time.perf_counter()
+        dt = min(0.05, now - self.last)
+        self.last = now
+        width, height = self.size
+        step = self.SPEED * dt
+        radius = 1.6
+        for part in self.parts:
+            part[0] += part[2] * step
+            part[1] += part[3] * step
+            if part[0] < radius or part[0] > width - radius:
+                part[2] = -part[2]
+                part[0] = min(max(part[0], radius), width - radius)
+            if part[1] < radius or part[1] > height - radius:
+                part[3] = -part[3]
+                part[1] = min(max(part[1], radius), height - radius)
+        for dot, (x, y, _dx, _dy) in zip(self.dots, self.parts):
+            self.canvas.coords(dot, x - radius, y - radius, x + radius, y + radius)
+
+        pairs: list[tuple[float, int, int]] = []
+        parts = self.parts
+        link = self.LINK
+        for i, a in enumerate(parts):
+            ax, ay = a[0], a[1]
+            for j in range(i + 1, len(parts)):
+                b = parts[j]
+                dx, dy = b[0] - ax, b[1] - ay
+                distance = (dx * dx + dy * dy) ** 0.5
+                if distance <= link:
+                    pairs.append((distance, i, j))
+        pairs.sort()
+
+        span = link - self.NEAR
+        for index, item in enumerate(self.lines):
+            if index >= len(pairs):
+                if self.buckets[index] != -1:
+                    self.canvas.itemconfigure(item, state="hidden")
+                    self.buckets[index] = -1
+                continue
+            distance, i, j = pairs[index]
+            a, b = parts[i], parts[j]
+            self.canvas.coords(item, a[0], a[1], b[0], b[1])
+            if distance <= self.NEAR:
+                bucket = self.BUCKETS - 1
+            else:
+                bucket = int((1.0 - (distance - self.NEAR) / span) * (self.BUCKETS - 1))
+            if bucket != self.buckets[index]:
+                self.canvas.itemconfigure(
+                    item, fill=self.tints[bucket], state="normal"
+                )
+                self.buckets[index] = bucket
+        self.job = self.canvas.after(self.FRAME_MS, self._tick)
+
+
 class CineSearchApp(ctk.CTk):
     """Dark-mode search window: control bar, trace strip and result list."""
 
@@ -638,10 +806,14 @@ class CineSearchApp(ctk.CTk):
 
         self.results: list[dict[str, Any]] = []
         self.arts: list[_Card] = []
+        self.sky = _Constellation(self.canvas, self.motion)
+        self._chips: dict[int, list[float]] = {}
+        self._chip_job: str | None = None
         self.generation = 0
         self.phase = "start"
         self._canvas_w = 0
         self._canvas_h = 0
+        self._first_layout = True
         self._redraw_job: str | None = None
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         self.bind_all("<MouseWheel>", self._on_wheel)
@@ -1014,6 +1186,7 @@ class CineSearchApp(ctk.CTk):
         """
         self.results = results
         self.canvas.delete("all")
+        self._chips.clear()
         self.generation += 1
         generation = self.generation
         self._canvas_w = max(320, self.canvas.winfo_width())
@@ -1021,10 +1194,15 @@ class CineSearchApp(ctk.CTk):
         width = max(320, self._canvas_w)
         if not results:
             self._draw_placeholder()
+            self.sky.start(width, self._canvas_h)
             self.canvas.configure(scrollregion=(0, 0, width, max(1, self._canvas_h)))
             self.canvas.yview_moveto(0)
             self._sync_scroll()
+            if animate:
+                self._reveal_placeholder()
             return
+
+        self.sky.stop()
 
         wrap = max(200, width - _Card.X_TEXT - _Card.PAD - _Card.SCORE_COL)
         wrap_full = max(200, width - _Card.X_TEXT - _Card.PAD)
@@ -1133,23 +1311,37 @@ class CineSearchApp(ctk.CTk):
                     tag, "<Button-1>", lambda _e, t=text: self._run_example(t)
                 )
                 canvas.tag_bind(
-                    tag,
-                    "<Enter>",
-                    lambda _e, item=chip: (
-                        canvas.itemconfigure(item, fill=HAIRLINE),
-                        canvas.configure(cursor="hand2"),
-                    ),
+                    tag, "<Enter>", lambda _e, item=chip: self._chip_hover(item, True)
                 )
                 canvas.tag_bind(
-                    tag,
-                    "<Leave>",
-                    lambda _e, item=chip: (
-                        canvas.itemconfigure(item, fill=SURFACE_HI),
-                        canvas.configure(cursor=""),
-                    ),
+                    tag, "<Leave>", lambda _e, item=chip: self._chip_hover(item, False)
                 )
                 x += chip_w + 10
             y += chip_h + chip_gap
+
+    def _chip_hover(self, item: int, hovered: bool) -> None:
+        """Lerp an example chip's fill at the loader's hover rate."""
+        self.canvas.configure(cursor="hand2" if hovered else "")
+        value = self._chips.get(item, [0.0])[0]
+        self._chips[item] = [value, 1.0 if hovered else 0.0]
+        if self._chip_job is None:
+            self._chip_job = self.after(FRAME_MS, self._step_chips)
+
+    def _step_chips(self) -> None:
+        """Advance every running chip hover one frame."""
+        self._chip_job = None
+        live: dict[int, list[float]] = {}
+        for item, (value, target) in self._chips.items():
+            value = lerp_rate(value, target, FRAME_MS / 1000, LERP_RATE)
+            try:
+                self.canvas.itemconfigure(item, fill=mix(SURFACE_HI, HAIRLINE, value))
+            except tk.TclError:  # item went away with a redraw
+                continue
+            if value != target:
+                live[item] = [value, target]
+        self._chips = live
+        if live:
+            self._chip_job = self.after(FRAME_MS, self._step_chips)
 
     def _run_example(self, text: str) -> None:
         """Put an example query in the entry and run it."""
@@ -1158,7 +1350,11 @@ class CineSearchApp(ctk.CTk):
         self._on_search()
 
     def _fade(self, art: _Card, generation: int) -> None:
-        """Fade one card's text in over ``MOTION_MS``.
+        """Settle one card's text from the page-change opacity to full.
+
+        The loader does not run fixed-duration entrances: it steps opacity with
+        ``LerpRate(value, target, dt, 6)``, so this is the same curve rather than
+        an eased ramp.
 
         Args:
             art: Card to animate.
@@ -1167,16 +1363,52 @@ class CineSearchApp(ctk.CTk):
         Returns:
             None.
         """
-        frames = max(1, MOTION_MS // FRAME_MS)
+        level = [PAGE_FADE]
+        last = [time.perf_counter()]
 
-        def step(frame: int) -> None:
+        def step() -> None:
             if generation != self.generation:
                 return
-            art.step_fade(ease_out(frame / frames))
-            if frame < frames:
-                self.after(FRAME_MS, step, frame + 1)
+            now = time.perf_counter()
+            dt = now - last[0]
+            last[0] = now
+            level[0] = lerp_rate(level[0], 1.0, dt, LERP_RATE)
+            art.step_fade(level[0])
+            if level[0] < 1.0:
+                self.after(FRAME_MS, step)
 
-        step(1)
+        step()
+
+    def _reveal_placeholder(self) -> None:
+        """Rise and settle the placeholder the way the loader opens a modal."""
+        if not self.motion:
+            return
+        canvas = self.canvas
+        items = [
+            item for item in canvas.find_all() if "sky" not in canvas.gettags(item)
+        ]
+        if not items:
+            return
+        finals = [(item, canvas.itemcget(item, "fill")) for item in items]
+        for item in items:
+            canvas.addtag_withtag("ph", item)
+        canvas.move("ph", 0, RISE_PX)
+        offset = [float(RISE_PX)]
+        started = time.perf_counter()
+
+        def step() -> None:
+            progress = min(1.0, (time.perf_counter() - started) * 1000 / RISE_MS)
+            eased = ease_out(progress)
+            target = RISE_PX * (1.0 - eased)
+            canvas.move("ph", 0, target - offset[0])
+            offset[0] = target
+            level = PAGE_FADE + (1.0 - PAGE_FADE) * eased
+            for item, final in finals:
+                canvas.itemconfigure(item, fill=mix(SURFACE, final, level))
+            if progress < 1.0:
+                self.after(FRAME_MS, step)
+
+        step()
 
     def _sync_scroll(self) -> None:
         """Show the scrollbar only when the list is taller than the viewport."""
@@ -1189,6 +1421,12 @@ class CineSearchApp(ctk.CTk):
     def _on_canvas_configure(self, event: Any) -> None:
         """Redraw the list at the new width, once the resize settles."""
         self._canvas_h = event.height
+        if self._first_layout and event.width > 50:
+            # First real geometry: play the launch entrance now rather than at
+            # 1 px wide during construction.
+            self._first_layout = False
+            self._render([], animate=True)
+            return
         if event.width == self._canvas_w:
             if not self.results:
                 self._draw_placeholder()
