@@ -14,6 +14,7 @@ from src.expander import (
     load_thesaurus,
 )
 from src.preprocessing import preprocess_text
+from src.rankers import SearchEngine
 from src.resources import get_resource_path
 
 
@@ -117,6 +118,25 @@ class ExpandQueryTests(unittest.TestCase):
         weights = expand_query(["zzzznotaword", "zzzznotaword"])
         self.assertEqual(weights, {"zzzznotaword": 1.0})
 
+    def test_a_synonym_of_a_synonym_is_not_expanded(self) -> None:
+        """Verify expansion only looks up the terms the user actually typed.
+
+        ``cop`` expands to ``detect``, ``polic`` and ``investig``, which are
+        thesaurus keys themselves. Expanding those again would fan the query
+        out into ``murder``, ``clue`` and ``mysteri``, the vocabulary of a
+        different query.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
+        weights = expand_query(["cop"])
+        self.assertEqual(list(weights), ["cop", "detect", "polic", "investig"])
+        for chained in ("murder", "clue", "mysteri"):
+            self.assertNotIn(chained, weights)
+
     def test_output_is_deterministic(self) -> None:
         """Verify two identical calls return the same mapping in the same order.
 
@@ -210,6 +230,30 @@ class ThesaurusFileTests(unittest.TestCase):
         thesaurus = load_thesaurus()
         self.assertEqual(len(thesaurus), len(raw))
         self.assertEqual(thesaurus[preprocess_text("driver")[0]][0], "getaway")
+
+    def test_no_expansion_is_a_catalog_wide_word(self) -> None:
+        """Verify no synonym is common enough to stop telling films apart.
+
+        Expansion only pays off when a synonym is more specific than the word
+        the user typed. ``family`` used to expand ``orphan`` and ``honor``
+        while sitting in a quarter of the catalog, which pushed family films
+        above the film the query was about, so the ceiling is one entry in
+        five.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
+        engine = SearchEngine()
+        ceiling = engine.index["num_docs"] // 5
+        for key, values in load_thesaurus().items():
+            for value in values:
+                count = engine.index["df"].get(value, 0)
+                self.assertLessEqual(
+                    count, ceiling, f"{key} -> {value} appears in {count} entries"
+                )
 
     def test_missing_file_degrades_to_no_expansion(self) -> None:
         """Verify an absent thesaurus returns nothing instead of raising.
