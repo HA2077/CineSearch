@@ -5,8 +5,10 @@ from __future__ import annotations
 import unittest
 
 from src.app import (
+    MODELS,
     SETUP_MODES,
     SETUPS,
+    CineSearchApp,
     field_breakdown,
     mix,
     placeholder_copy,
@@ -95,6 +97,116 @@ class ColourTests(unittest.TestCase):
         self.assertEqual(mix("#000000", "#ffffff", 0.0), "#000000")
         self.assertEqual(mix("#000000", "#ffffff", 1.0), "#ffffff")
         self.assertEqual(mix("#0a0b0d", "#111419", 0.5), "#0e1013")
+
+
+class _VarStub:
+    """Stand-in for a Tk variable holding one fixed value."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def get(self) -> str:
+        """Return the held value."""
+        return self.value
+
+
+class _WidgetStub:
+    """Stand-in for a widget that only has to accept ``configure``."""
+
+    def configure(self, **_kwargs: object) -> None:
+        """Accept and ignore a configuration call."""
+
+
+class _EngineStub:
+    """Record what the GUI asks the search engine to run."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def search(self, query: str, **kwargs: object) -> dict[str, object]:
+        """Record one search call and return an empty result set."""
+        self.calls.append({"query": query, **kwargs})
+        return {
+            "query_trace": {
+                "tokens": ["ghost"],
+                "stems": ["ghost"],
+                "expanded_terms": [],
+            },
+            "results": [],
+        }
+
+
+class _AppStub:
+    """The slice of the app that ``_on_search`` touches, with no Tk window."""
+
+    def __init__(self, model: str, setup: str, region: str = "All") -> None:
+        self.query = _VarStub("ghost")
+        self.model_var = _VarStub(model)
+        self.setup_var = _VarStub(setup)
+        self.region_var = _VarStub(region)
+        self.latency = _WidgetStub()
+        self.count = _WidgetStub()
+        self.engine = _EngineStub()
+        self.phase = "start"
+        self._strip_trace = ("", "", "")
+
+    def _draw_strip(self) -> None:
+        """Skip the canvas repaint."""
+
+    def _render(self, results: list) -> None:
+        """Record the rendered result list."""
+        self.rendered = results
+
+
+class _ControlStub:
+    """The slice of the app that ``_on_control_change`` touches."""
+
+    def __init__(self, query: str) -> None:
+        self.query = _VarStub(query)
+        self.searches = 0
+
+    def _on_search(self, _event: object = None) -> str:
+        """Count one re-run of the last query."""
+        self.searches += 1
+        return "break"
+
+
+class SelectorWiringTests(unittest.TestCase):
+    def test_every_setup_and_model_reaches_the_engine(self) -> None:
+        """Verify both models and all three setups arrive at the engine.
+
+        Issue #8's acceptance criterion is the GUI selector switching across
+        all three setups for both models, so this drives the real handler and
+        checks what the engine was asked to run.
+        """
+        for model in MODELS:
+            for setup in SETUPS:
+                stub = _AppStub(model, setup)
+                CineSearchApp._on_search(stub)
+                call = stub.engine.calls[-1]
+                self.assertEqual(call["query"], "ghost", setup)
+                self.assertEqual(call["model"], MODELS[model], setup)
+                self.assertEqual(call["mode"], SETUP_MODES[setup], setup)
+                self.assertIsNone(call["region"], setup)
+
+    def test_the_region_selector_reaches_the_engine(self) -> None:
+        """Verify a chosen region is passed through and ``All`` means none."""
+        stub = _AppStub("BM25", SETUPS[0], region="Egyptian")
+        CineSearchApp._on_search(stub)
+        self.assertEqual(stub.engine.calls[-1]["region"], "Egyptian")
+
+    def test_a_selector_change_reruns_the_last_query(self) -> None:
+        """Verify changing a selector re-runs the query the box already holds.
+
+        The README promises the model, setup and region selectors all rerun,
+        and an empty box must stay put instead of searching for nothing.
+        """
+        stub = _ControlStub("ghost")
+        CineSearchApp._on_control_change(stub)
+        self.assertEqual(stub.searches, 1)
+        blank = _ControlStub("   ")
+        CineSearchApp._on_control_change(blank)
+        self.assertEqual(blank.searches, 0)
 
 
 if __name__ == "__main__":
