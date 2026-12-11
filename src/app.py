@@ -25,7 +25,7 @@ from typing import Any
 import customtkinter as ctk
 
 from src.preprocessing import stem_tokens
-from src.rankers import SearchEngine
+from src.rankers import MODES as RANKING_MODES, SearchEngine
 
 # --- palette (IMDb) -------------------------------------------------------
 BG = "#0B0B0D"
@@ -50,11 +50,9 @@ SETUPS = (
     "Setup 2: Synonym Expansion",
     "Setup 3: Field Weighting + Expansion",
 )
-SETUP_MODES: dict[str, str] = {
-    SETUPS[0]: "baseline",
-    SETUPS[1]: "expansion",
-    SETUPS[2]: "weighted_expansion",
-}
+#: Each setup label selects one engine mode, in the order of
+#: :data:`src.rankers.MODES`, so the selector cannot drift from the ranking code.
+SETUP_MODES: dict[str, str] = dict(zip(SETUPS, RANKING_MODES))
 REGIONS = ("All", "International", "Egyptian")
 EXAMPLES = (
     "chemistry teacher cooks drugs",
