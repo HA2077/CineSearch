@@ -1,4 +1,4 @@
-"""Tests for the GUI formatting and colour helpers (no Tk window is created)."""
+"""Tests for the GUI formatting and colour helpers, plus the dropdown arrow."""
 
 from __future__ import annotations
 
@@ -15,7 +15,22 @@ from src.app import (
     snippet,
     trace_parts,
 )
-from src.rankers import MODES
+from src.rankers import MODELS as RANKING_MODELS, MODES
+
+
+def _tk_available() -> bool:
+    """Report whether a Tk window can be opened here (Tk installed and a display)."""
+    try:
+        import tkinter
+
+        root = tkinter.Tk()
+    except Exception:  # noqa: BLE001 - any failure means "skip the GUI test"
+        return False
+    root.destroy()
+    return True
+
+
+TK_AVAILABLE = _tk_available()
 
 
 class FormattingTests(unittest.TestCase):
@@ -89,6 +104,46 @@ class SetupSelectorTests(unittest.TestCase):
         self.assertEqual(tuple(SETUP_MODES), SETUPS)
         self.assertEqual(tuple(SETUP_MODES.values()), MODES)
         self.assertEqual(len(set(SETUP_MODES.values())), len(SETUPS))
+
+    def test_every_model_label_names_a_model_the_engine_accepts(self) -> None:
+        """Verify the two model labels map onto the engine's own model names.
+
+        The engine rejects anything outside :data:`src.rankers.MODELS`, so a
+        typo in a label's value would turn the TF-IDF selector into a crash.
+        """
+        self.assertEqual(tuple(MODELS.values()), RANKING_MODELS)
+        self.assertEqual(len(MODELS), len(RANKING_MODELS))
+
+
+@unittest.skipUnless(TK_AVAILABLE, "needs Tk and a display")
+class DropdownArrowTests(unittest.TestCase):
+    def test_the_chevron_is_drawn_rather_than_a_font_glyph(self) -> None:
+        """Verify the styled menu carries a drawn arrow, not CTk's glyph.
+
+        CTk draws the arrow as text in ``CustomTkinter_shapes_font`` and only
+        registers that font on Windows, so anywhere else the button renders a
+        literal ``Y``. Styling must replace the glyph with the line.
+        """
+        import tkinter
+
+        import customtkinter as ctk
+
+        root = ctk.CTk()
+        try:
+            menu = ctk.CTkOptionMenu(root, values=[SETUPS[0], SETUPS[1]])
+            menu.grid(row=0, column=0)
+            root.update()
+            CineSearchApp._style_dropdown(menu)
+            root.update()
+            items = menu._canvas.find_withtag("dropdown_arrow")
+            self.assertEqual(len(items), 1)
+            self.assertEqual(menu._canvas.type(items[0]), "line")
+            # CTkCanvas.coords swallows the getter's return value, so read it
+            # through the plain Canvas method.
+            self.assertEqual(len(tkinter.Canvas.coords(menu._canvas, items[0])), 6)
+            self.assertEqual(float(menu._canvas.itemcget(items[0], "width")), 2.0)
+        finally:
+            root.destroy()
 
 
 class ColourTests(unittest.TestCase):
