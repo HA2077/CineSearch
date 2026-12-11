@@ -146,7 +146,7 @@
   ],
   "orphan": [
     "child",
-    "family",
+    "abandoned",
     "adoption"
   ],
   "poverty": [
@@ -157,7 +157,7 @@
   "honor": [
     "shame",
     "reputation",
-    "family"
+    "disgrace"
   ],
   "landlord": [
     "rent",
@@ -242,7 +242,7 @@
   "killer": [
     "murderer",
     "assassin",
-    "victim"
+    "serial"
   ],
   "family": [
     "father",
