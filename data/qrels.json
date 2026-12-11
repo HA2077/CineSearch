@@ -1,0 +1,152 @@
+[
+  {
+    "query_id": "Q01",
+    "category": "direct",
+    "query": "chemistry teacher diagnosed with cancer starts making methamphetamine to provide for his family",
+    "relevant_doc_ids": [1006]
+  },
+  {
+    "query_id": "Q02",
+    "category": "direct",
+    "query": "thief who infiltrates subconscious to steal corporate secrets is tasked with planting an idea",
+    "relevant_doc_ids": [1]
+  },
+  {
+    "query_id": "Q03",
+    "category": "direct",
+    "query": "explorers use a wormhole to travel vast distances in space and save humanity",
+    "relevant_doc_ids": [2]
+  },
+  {
+    "query_id": "Q04",
+    "category": "direct",
+    "query": "Batman and Harvey Dent battle the Joker's reign of chaos in Gotham",
+    "relevant_doc_ids": [3]
+  },
+  {
+    "query_id": "Q05",
+    "category": "direct",
+    "query": "aging mafia patriarch barely survives assassination and his youngest son takes revenge",
+    "relevant_doc_ids": [54]
+  },
+  {
+    "query_id": "Q06",
+    "category": "direct",
+    "query": "hit men, a boxer, and a gangster's wife in interlocking Los Angeles crime stories",
+    "relevant_doc_ids": [10]
+  },
+  {
+    "query_id": "Q07",
+    "category": "direct",
+    "query": "computer hacker joins underground insurgents fighting machines that rule Earth",
+    "relevant_doc_ids": [17]
+  },
+  {
+    "query_id": "Q08",
+    "category": "direct",
+    "query": "insomniac and soap salesman start an underground fight club",
+    "relevant_doc_ids": [8]
+  },
+  {
+    "query_id": "Q09",
+    "category": "direct",
+    "query": "young woman boards ocean liner and falls in love before it sinks",
+    "relevant_doc_ids": [18]
+  },
+  {
+    "query_id": "Q10",
+    "category": "direct",
+    "query": "banker wrongfully imprisoned at Shawshank earns inmates' respect through hope",
+    "relevant_doc_ids": [15]
+  },
+  {
+    "query_id": "Q11",
+    "category": "mismatch",
+    "query": "New Mexico schoolteacher with a terminal diagnosis enters the criminal underworld to leave his family financially secure",
+    "relevant_doc_ids": [1006]
+  },
+  {
+    "query_id": "Q12",
+    "category": "mismatch",
+    "query": "a man who steals corporate secrets from sleeping minds is offered a chance to plant a thought in a rival heir",
+    "relevant_doc_ids": [1]
+  },
+  {
+    "query_id": "Q13",
+    "category": "mismatch",
+    "query": "a former pilot turned farmer leaves his children to cross a rift in space-time and find a new home for humanity",
+    "relevant_doc_ids": [2]
+  },
+  {
+    "query_id": "Q14",
+    "category": "mismatch",
+    "query": "a caped vigilante and the city's district attorney are pushed toward chaos by a sadistic clown",
+    "relevant_doc_ids": [3]
+  },
+  {
+    "query_id": "Q15",
+    "category": "mismatch",
+    "query": "reluctant youngest son takes over the family mafia business after an attempt on his father's life",
+    "relevant_doc_ids": [54]
+  },
+  {
+    "query_id": "Q16",
+    "category": "mismatch",
+    "query": "two philosophical assassins, a fading boxer and a mobster's wife cross paths in nonlinear Los Angeles vignettes",
+    "relevant_doc_ids": [10]
+  },
+  {
+    "query_id": "Q17",
+    "category": "mismatch",
+    "query": "programmer discovers civilization is a simulated construct and joins a rebellion against machines",
+    "relevant_doc_ids": [17]
+  },
+  {
+    "query_id": "Q18",
+    "category": "mismatch",
+    "query": "office worker with insomnia and a soap vendor create a secret bare-knuckle therapy group",
+    "relevant_doc_ids": [8]
+  },
+  {
+    "query_id": "Q19",
+    "category": "mismatch",
+    "query": "working-class drifter wins a steerage ticket on a luxury liner and romances a wealthy engaged woman",
+    "relevant_doc_ids": [18]
+  },
+  {
+    "query_id": "Q20",
+    "category": "mismatch",
+    "query": "a quiet accountant framed for murder survives decades behind bars and eventually escapes",
+    "relevant_doc_ids": [15]
+  },
+  {
+    "query_id": "Q21",
+    "category": "egyptian",
+    "query": "newspaper seller at Cairo train station becomes obsessed with a woman who sells drinks",
+    "relevant_doc_ids": [755]
+  },
+  {
+    "query_id": "Q22",
+    "category": "egyptian",
+    "query": "detainees from opposing political sides are trapped together in a police truck during Cairo unrest",
+    "relevant_doc_ids": [757]
+  },
+  {
+    "query_id": "Q23",
+    "category": "egyptian",
+    "query": "residents of an aging Cairo apartment building navigate corruption, sexuality and fundamentalism",
+    "relevant_doc_ids": [765]
+  },
+  {
+    "query_id": "Q24",
+    "category": "egyptian",
+    "query": "a young imam has a crisis after Michael Jackson dies",
+    "relevant_doc_ids": [793]
+  },
+  {
+    "query_id": "Q25",
+    "category": "egyptian",
+    "query": "two notorious sisters terrorize women and mastermind dozens of deaths in twentieth century Egypt",
+    "relevant_doc_ids": [1772]
+  }
+]
