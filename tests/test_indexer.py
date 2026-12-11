@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from src.indexer import FIELDS, NORM_FLOOR, build_index, main
+from src.rankers import SearchEngine
+from src.resources import get_resource_path
 
 DOCUMENTS = [
     {
@@ -139,6 +141,72 @@ class MainTests(unittest.TestCase):
             with open(os.path.join(temporary, "index.pkl"), "rb") as handle:
                 index = pickle.load(handle)
         self.assertEqual(index["num_docs"], 3)
+
+
+class ShippedIndexTests(unittest.TestCase):
+    """Pin the committed index to the artifacts the app actually ships.
+
+    Every other test builds its own index, so a stale or older-format
+    ``index.pkl`` would reach the demo without failing anything here.
+    """
+
+    def load(self) -> tuple[dict, list]:
+        """Return the committed index and catalog.
+
+        Args:
+            None.
+
+        Returns:
+            Tuple of the serialized index and the catalog records.
+        """
+        with open(get_resource_path("index.pkl"), "rb") as handle:
+            index = pickle.load(handle)
+        with open(get_resource_path("data/catalog.json"), encoding="utf-8") as handle:
+            documents = json.load(handle)
+        return index, documents
+
+    def test_shipped_index_carries_every_key_the_rankers_read(self) -> None:
+        """Verify index.pkl matches the catalog and the shape the rankers read.
+
+        Setup 3 reads ``doc_norms["weighted"]``, so an index built before the
+        field-weighted norms existed would raise ``KeyError`` inside the GUI
+        instead of failing a test.
+        """
+        index, documents = self.load()
+        self.assertEqual(
+            set(index),
+            {
+                "num_docs",
+                "postings",
+                "df",
+                "idf",
+                "idf_tfidf",
+                "field_lengths",
+                "avg_field_lengths",
+                "doc_norms",
+            },
+        )
+        self.assertEqual(set(index["doc_norms"]), {"equal", "weighted"})
+        self.assertEqual(index["num_docs"], len(documents))
+        self.assertEqual(
+            set(index["field_lengths"]), {document["id"] for document in documents}
+        )
+
+    def test_shipped_index_runs_setup_three_for_both_models(self) -> None:
+        """Verify the committed artifacts answer a real Setup 3 query.
+
+        Setup 3 is the only mode that touches the weighted norms, so a stale
+        ``index.pkl`` breaks it first and nowhere else.
+        """
+        index, documents = self.load()
+        engine = SearchEngine(index, documents)
+        for model in ("bm25", "tfidf"):
+            results = engine.search(
+                "ghost haunting attic", model=model, mode="weighted_expansion"
+            )["results"]
+            self.assertTrue(results, model)
+            scores = [result["score"] for result in results]
+            self.assertEqual(scores, sorted(scores, reverse=True), model)
 
 
 if __name__ == "__main__":
