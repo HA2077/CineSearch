@@ -326,6 +326,29 @@ class SetupModeTests(unittest.TestCase):
         )
         self.assertAlmostEqual(scores[1], round(expected, 4), places=4)
 
+    def test_field_hits_name_the_fields_that_hold_the_term(self) -> None:
+        """Verify the explainability breakdown reports the real per-field hits.
+
+        The demo reads these counts off every result card, so a document whose
+        title carries the term must not report hits in the fields that do not.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
+        results = SearchEngine(WEIGHTED_INDEX, WEIGHTED_DOCUMENTS).search(
+            "heist", mode="weighted_expansion"
+        )["results"]
+        hits = {result["doc_id"]: result["field_hits"] for result in results}
+        self.assertEqual(hits[1]["title"], ["heist"])
+        self.assertEqual(hits[1]["keywords"], [])
+        self.assertEqual(hits[1]["genres"], [])
+        self.assertEqual(hits[1]["overview"], [])
+        self.assertEqual(hits[2]["overview"], ["heist"])
+        self.assertEqual(hits[2]["title"], [])
+
     def test_every_setup_runs_for_both_models(self) -> None:
         """Verify the GUI's six setup/model combinations all return results.
 
