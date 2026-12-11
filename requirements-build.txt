@@ -1,0 +1,6 @@
+# Runtime, packaging and test pins needed to build and check the standalone
+# executable. Pins must match requirements.txt (tests/test_packaging.py checks).
+snowballstemmer==2.2.0
+customtkinter==6.0.0
+pyinstaller==6.22.3
+pytest==9.1.1
