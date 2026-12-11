@@ -36,6 +36,7 @@ B = 0.75
 FIELD_WEIGHTS: dict[str, float] = dict(WEIGHTED_FIELDS)
 
 MODES = ("baseline", "expansion", "weighted_expansion")
+MODELS = ("bm25", "tfidf")
 
 
 class SearchEngine:
@@ -88,7 +89,7 @@ class SearchEngine:
         Returns:
             Mapping with ``query_trace`` and ``results`` keys.
         """
-        if model not in ("bm25", "tfidf"):
+        if model not in MODELS:
             raise ValueError(f"unknown model: {model}")
         if mode not in MODES:
             raise ValueError(f"unknown mode: {mode}")
@@ -147,7 +148,7 @@ class SearchEngine:
                     "score": round(scores[doc_id], 4),
                     "matched_terms": sorted(matched[doc_id]),
                     "field_hits": {
-                        field: sorted(terms) for field, terms in field_hits[doc_id].items()
+                        field: sorted(hits) for field, hits in field_hits[doc_id].items()
                     },
                 }
             )
