@@ -40,7 +40,7 @@ pip install -r requirements.txt
 
 ## Retrieval
 
-- Setups: `baseline` (no expansion, equal weights), `expansion` (thesaurus synonyms from `data/synonyms.json` at weight 0.45), `weighted_expansion` (expansion plus the field multipliers, scored as BM25F).
+- Setups: `baseline` (no expansion, equal weights), `expansion` (thesaurus synonyms from `data/synonyms.json` at weight 0.45), `weighted_expansion` (expansion plus the field multipliers: BM25F under BM25, weighted cosine under TF-IDF).
 
 - Indexed fields: `title`, `keywords`, `genres`, `overview`. Setup 1 uses equal field weights; Setup 3 uses 2.5 / 2.0 / 1.5 / 1.0.
 - BM25 uses `k1 = 1.5`, `b = 0.75`. TF-IDF uses sublinear TF `1 + log(tf)`, IDF `log(N/df)`, and cosine normalization by precomputed L2 norms.
