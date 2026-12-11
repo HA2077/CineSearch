@@ -160,29 +160,9 @@ The self-check lives in [`src/selfcheck.py`](src/selfcheck.py), the verifier in 
 
 ## Contributors
 
-<p align="center">
-  <a href="https://github.com/bodysale5678az-svg">
-    <img src="https://github.com/bodysale5678az-svg.png?size=100" width="80" alt="bodysale5678az-svg"><br>
-    <sub><b>bodysale5678az-svg</b></sub>
-  </a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://github.com/HA2077">
-    <img src="https://github.com/HA2077.png?size=100" width="80" alt="HA2077"><br>
-    <sub><b>HA2077</b></sub>
-  </a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://github.com/Sabeha1337">
-    <img src="https://github.com/Sabeha1337.png?size=100" width="80" alt="Sabeha1337"><br>
-    <sub><b>Sabeha1337</b></sub>
-  </a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://github.com/karimkokokapo12344321-sudo">
-    <img src="https://github.com/karimkokokapo12344321-sudo.png?size=100" width="80" alt="karimkokokapo12344321-sudo"><br>
-    <sub><b>karimkokokapo12344321-sudo</b></sub>
-  </a>
-</p>
-
-<p align="center"><a href="https://github.com/HA2077/CineSearch/graphs/contributors">See the full contributor graph on GitHub</a></p>
+ <a href="https://github.com/ha2077/CineSearch/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=ha2077/CineSearch" alt="Contributors" />
+</a>
 
 ## License
 
