@@ -25,7 +25,7 @@ from typing import Any
 import customtkinter as ctk
 
 from src.preprocessing import stem_tokens
-from src.rankers import MODES as RANKING_MODES, SearchEngine
+from src.rankers import MODELS as RANKING_MODELS, MODES as RANKING_MODES, SearchEngine
 
 # --- palette (IMDb) -------------------------------------------------------
 BG = "#0B0B0D"
@@ -44,7 +44,10 @@ WHEEL_PX = 46
 HOVER_RATE = 16.0  # button and chip fills
 CARET_RATE = 20.0  # carets and indicators
 
+#: Display label -> engine model. The values must stay the names
+#: :data:`src.rankers.MODELS` accepts, which ``tests/test_app.py`` checks.
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
+
 SETUPS = (
     "Setup 1: Baseline",
     "Setup 2: Synonym Expansion",
@@ -798,12 +801,15 @@ class CineSearchApp(ctk.CTk):
             self._style_dropdown(menu)
             self.menus.append(menu)
 
-    def _style_dropdown(self, menu: Any) -> None:
+    @staticmethod
+    def _style_dropdown(menu: Any) -> None:
         """Strip the native menu border and draw a crisp chevron on the button.
 
-        CTk's arrow is a three-point line with ``width = size / 3`` and round
-        caps, which reads as a soft blob. The replacement keeps the same
-        geometry at 2 px with butt caps, so the edges stay sharp at any scale.
+        CTk draws the arrow as a glyph of its ``CustomTkinter_shapes_font``,
+        and it registers that font on Windows only, so on any other machine the
+        button shows a literal ``Y``. The chevron is a drawn line instead, at
+        2 px with butt caps and the glyph's own geometry, so it needs no font
+        and its edges stay sharp at any scale.
         """
         try:
             popup = menu._dropdown_menu
@@ -817,24 +823,45 @@ class CineSearchApp(ctk.CTk):
             pass
 
         def chevron(x: float, y: float, size: float) -> bool:
+            """Draw the arrow as a two-point-wide line, replacing CTk's glyph."""
             canvas = menu._canvas
-            if not canvas.find_withtag("dropdown_arrow"):
+            existing = canvas.find_withtag("dropdown_arrow")
+            if existing and canvas.type(existing[0]) != "line":
+                # CTk has already drawn its font glyph here; the tag alone does
+                # not tell it apart from our line, so drop it by item type.
+                canvas.delete(*existing)
+                existing = ()
+            if not existing:
                 canvas.create_line(
                     0, 0, 0, 0, tags="dropdown_arrow",
                     width=2, capstyle=tk.BUTT, joinstyle=tk.MITER,
                 )
-            half, rise = 5.0, 2.6
+                canvas.tag_raise("dropdown_arrow")
+            half, rise = size / 2, size / 5
             canvas.coords(
                 "dropdown_arrow",
                 x - half, y - rise,
                 x, y + rise,
                 x + half, y - rise,
             )
-            canvas.itemconfigure("dropdown_arrow", fill=MUTED, width=2)
+            canvas.itemconfigure(
+                "dropdown_arrow",
+                fill=menu._apply_appearance_mode(menu._text_color),
+                width=2,
+            )
             return False
 
         try:
             menu._draw_engine.draw_dropdown_arrow = chevron
+            # The menu drew its glyph while it was being constructed, so swap it
+            # now rather than waiting for the next resize to call the patch.
+            chevron(
+                menu._apply_widget_scaling(
+                    menu._current_width - menu._current_height / 2
+                ),
+                menu._apply_widget_scaling(menu._current_height / 2),
+                menu._apply_widget_scaling(menu._current_height / 3),
+            )
         except AttributeError:
             pass
 
