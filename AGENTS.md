@@ -117,3 +117,5 @@ pyinstaller --noconfirm --onefile --windowed --name CineSearch \
   --add-data "data/synonyms.json;data" \
   src/app.py
 ```
+
+CustomTkinter 6.0 with PyInstaller 6.22+ bundles CTk theme and font files through its hook; `--collect-all customtkinter` stays as a fallback. Runtime resources must load through `get_resource_path` so `--onefile` finds them under `sys._MEIPASS`; build on Windows for a Windows `.exe`.

@@ -21,7 +21,7 @@ Delivered:
 
 A plot box, three selectors, the preprocessing strip and the ranked list. The strip shows what the tokeniser did with the query (tokens, stems, expanded terms), which is the part worth having on screen during the demo. Changing the model, the setup or the region reruns the last query.
 
-Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. The three setups run what they say: 1 is the baseline, 2 adds thesaurus expansion, 3 adds expansion plus the field multipliers.
+Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. The three setups run what they say: 1 is the baseline, 2 adds thesaurus expansion, 3 adds expansion plus the field multipliers. The GUI targets CustomTkinter 6.0; its single-file Windows build relies on PyInstaller 6.22+ collecting CTk theme and font assets, with all data files loaded through `get_resource_path` from the `_MEIPASS` unpack directory.
 
 ## Dataset
 

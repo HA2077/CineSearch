@@ -131,6 +131,13 @@ class WindowTests(unittest.TestCase):
         app.state.assert_called_once_with("zoomed")
         app.attributes.assert_not_called()
 
+    def test_centered_grid_and_delayed_maximize_are_wired(self) -> None:
+        """Verify the window sets spacer columns and schedules maximization."""
+        source = inspect.getsource(CineSearchApp.__init__)
+        self.assertIn("grid_columnconfigure(2, weight=1)", source)
+        self.assertIn("minsize=960", source)
+        self.assertIn("self.after(0, self._maximize_window)", source)
+
     def test_reduced_motion_environment_override(self) -> None:
         """Verify CINESEARCH_MOTION forces motion on without Windows APIs."""
         with patch.dict(os.environ, {"CINESEARCH_MOTION": "1"}):

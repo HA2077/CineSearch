@@ -188,8 +188,10 @@ class CineSearchApp(ctk.CTk):
         self._dark_titlebar()
         self.bind("<Map>", lambda _e: self._dark_titlebar(), add="+")
 
-        # Only the result area grows; everything above it keeps its height.
+        # Side columns absorb the spare width so the UI sits in a centred band.
         self.grid_columnconfigure(0, weight=1)
+        self.grid_columnconfigure(1, minsize=960)
+        self.grid_columnconfigure(2, weight=1)
         self.grid_rowconfigure(5, weight=1)
 
         self._build_header()
@@ -207,6 +209,7 @@ class CineSearchApp(ctk.CTk):
         self._show_placeholder("start")
         if self.motion:
             self._fade_in()
+        self.after(0, self._maximize_window)
 
     # =========================================================================
     # Layout
@@ -214,7 +217,7 @@ class CineSearchApp(ctk.CTk):
     def _build_header(self) -> None:
         """Wordmark, subtitle and the latency readout."""
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=32, pady=(28, 0))
+        header.grid(row=0, column=1, sticky="ew", padx=32, pady=(34, 0))
         header.grid_columnconfigure(0, weight=1)
 
         brand = ctk.CTkFrame(header, fg_color="transparent")
@@ -251,7 +254,7 @@ class CineSearchApp(ctk.CTk):
     def _build_search_bar(self) -> None:
         """The plot field and its search button."""
         bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.grid(row=1, column=0, sticky="ew", padx=32, pady=(24, 0))
+        bar.grid(row=1, column=1, sticky="ew", padx=32, pady=(24, 0))
         bar.grid_columnconfigure(0, weight=1)
 
         self.query = ctk.CTkEntry(
@@ -294,7 +297,7 @@ class CineSearchApp(ctk.CTk):
     def _build_controls(self) -> None:
         """Model, experiment setup and region selectors."""
         controls = ctk.CTkFrame(self, fg_color="transparent")
-        controls.grid(row=2, column=0, sticky="ew", padx=32, pady=(18, 0))
+        controls.grid(row=2, column=1, sticky="ew", padx=32, pady=(18, 0))
         self.model_var = ctk.StringVar(value="BM25")
         self.setup_var = ctk.StringVar(value=SETUPS[0])
         self.region_var = ctk.StringVar(value=REGIONS[0])
@@ -334,7 +337,7 @@ class CineSearchApp(ctk.CTk):
     def _build_strip(self) -> None:
         """The preprocessing strip under the controls."""
         self.strip = tk.Canvas(self, height=44, bg=BG, highlightthickness=0, bd=0)
-        self.strip.grid(row=3, column=0, sticky="ew", padx=32, pady=(18, 0))
+        self.strip.grid(row=3, column=1, sticky="ew", padx=32, pady=(18, 0))
         self._strip_trace = ("", "", "")
         self.strip.bind("<Configure>", lambda _e: self._draw_strip())
         self._draw_strip()
@@ -342,7 +345,7 @@ class CineSearchApp(ctk.CTk):
     def _build_results(self) -> None:
         """Heading, scrollable result list and the empty state."""
         heading = ctk.CTkFrame(self, fg_color="transparent")
-        heading.grid(row=4, column=0, sticky="ew", padx=32, pady=(22, 8))
+        heading.grid(row=4, column=1, sticky="ew", padx=32, pady=(22, 8))
         heading.grid_columnconfigure(0, weight=1)
         self._caption(heading, "Ranked results", TEXT).grid(row=0, column=0, sticky="w")
         self.count = ctk.CTkLabel(
@@ -351,7 +354,7 @@ class CineSearchApp(ctk.CTk):
         self.count.grid(row=0, column=1, sticky="e")
 
         area = ctk.CTkFrame(self, fg_color="transparent")
-        area.grid(row=5, column=0, sticky="nsew", padx=(32, 18), pady=(0, 26))
+        area.grid(row=5, column=1, sticky="nsew", padx=(32, 18), pady=(0, 26))
         area.grid_columnconfigure(0, weight=1)
         area.grid_rowconfigure(0, weight=1)
 
@@ -387,7 +390,7 @@ class CineSearchApp(ctk.CTk):
         self.phase_sub = ctk.CTkLabel(
             self.placeholder, text="", font=self.fonts["small"], text_color=MUTED
         )
-        self.phase_sub.grid(row=3, column=0, pady=(4, 18))
+        self.phase_sub.grid(row=3, column=0, pady=(6, 24))
 
         chips = ctk.CTkFrame(self.placeholder, fg_color="transparent")
         chips.grid(row=4, column=0)
@@ -395,8 +398,8 @@ class CineSearchApp(ctk.CTk):
             ctk.CTkButton(
                 chips,
                 text=text,
-                width=self.fonts["chip"].measure(text) + 26,
-                height=32,
+                width=self.fonts["chip"].measure(text) + 30,
+                height=38,
                 corner_radius=4,
                 border_width=1,
                 border_color=HAIRLINE,
@@ -405,7 +408,7 @@ class CineSearchApp(ctk.CTk):
                 text_color=MUTED,
                 font=self.fonts["chip"],
                 command=lambda value=text: self._run_example(value),
-            ).grid(row=0, column=column, padx=(0 if column == 0 else 8, 0))
+            ).grid(row=0, column=column, padx=(0 if column == 0 else 10, 0))
 
     # =========================================================================
     # Search callbacks
@@ -762,14 +765,14 @@ class CineSearchApp(ctk.CTk):
         # CTk fonts are used by CTk widgets; the strip draws on a plain canvas
         # and needs real Tk fonts for measuring.
         self.fonts = {
-            "display": self._ctk_font(32, semibold=True),
-            "label": self._ctk_font(10, mono=True),
-            "small": self._ctk_font(11, mono=True),
+            "display": self._ctk_font(40, semibold=True),
+            "label": self._ctk_font(11, mono=True),
+            "small": self._ctk_font(12, mono=True),
             "control": self._ctk_font(13),
             "button": self._ctk_font(13, semibold=True),
             "field": self._ctk_font(15),
-            "headline": self._ctk_font(20),
-            "chip": self._ctk_font(11, mono=True),
+            "headline": self._ctk_font(25),
+            "chip": self._ctk_font(13, mono=True),
             "readout": self._ctk_font(24, mono=True),
         }
         self.strip_sizes = {"label": 10, "meta": 11}
