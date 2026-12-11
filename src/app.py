@@ -952,14 +952,11 @@ class CineSearchApp(ctk.CTk):
             query,
             model=model,
             mode=SETUP_MODES[setup],
-            top_k=TOP_K if region == "All" else TOP_K * 5,
+            top_k=TOP_K,
+            region=None if region == "All" else region,
         )
         elapsed = (time.perf_counter() - started) * 1000
-        results = [
-            result
-            for result in output["results"]
-            if region == "All" or result["region"] == region
-        ][:TOP_K]
+        results = output["results"]
 
         tokens, stems, expanded = trace_parts(output["query_trace"])
         self._strip_trace = (tokens, stems, expanded)
