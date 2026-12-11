@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -119,12 +120,12 @@ def round_rect(
     )
 
 
-_MEASURED: dict[tuple[str, str], int] = {}
+_MEASURED: dict[tuple[str, int, str], int] = {}
 
 
 def measure(font: tkfont.Font, text: str) -> int:
-    """Measure ``text`` in ``font``, cached per font resource."""
-    key = (font.name, text)
+    """Measure ``text`` in ``font``, cached per font resource and size."""
+    key = (font.name, font.cget("size"), text)
     cached = _MEASURED.get(key)
     if cached is None:
         cached = _MEASURED[key] = font.measure(text)
@@ -187,9 +188,24 @@ class CineSearchApp(ctk.CTk):
         self._dark_titlebar()
         self.bind("<Map>", lambda _e: self._dark_titlebar(), add="+")
 
-        # Only the result area grows; everything above it keeps its height.
+        # Side columns absorb the spare width so the UI sits in a bounded band.
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(5, weight=1)
+        self.grid_columnconfigure(1, minsize=1040, weight=8)
+        self.grid_columnconfigure(2, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+
+        self.content = ctk.CTkFrame(
+            self,
+            fg_color=BG,
+            corner_radius=8,
+            border_width=1,
+            border_color=HAIRLINE,
+        )
+        self.content.grid(
+            row=0, column=1, sticky="nsew", padx=(12, 12), pady=(20, 20)
+        )
+        self.content.grid_columnconfigure(0, weight=1)
+        self.content.grid_rowconfigure(5, weight=1)
 
         self._build_header()
         self._build_search_bar()
@@ -197,20 +213,24 @@ class CineSearchApp(ctk.CTk):
         self._build_strip()
         self._build_results()
 
+        ctk.ScalingTracker.add_widget(self._refresh_strip, self)
+        ctk.AppearanceModeTracker.add(self._refresh_strip)
+
         # Slash focuses the field, Escape empties it and runs the empty search.
-        self.bind_all("<KeyPress-slash>", self._focus_query)
-        self.bind_all("<Escape>", self._clear_query)
+        self.bind("<KeyPress-slash>", self._focus_query, add="+")
+        self.bind("<Escape>", self._clear_query, add="+")
         self._show_placeholder("start")
         if self.motion:
             self._fade_in()
+        self.after(0, self._maximize_window)
 
     # =========================================================================
     # Layout
     # =========================================================================
     def _build_header(self) -> None:
         """Wordmark, subtitle and the latency readout."""
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=32, pady=(28, 0))
+        header = ctk.CTkFrame(self.content, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", padx=24, pady=(26, 0))
         header.grid_columnconfigure(0, weight=1)
 
         brand = ctk.CTkFrame(header, fg_color="transparent")
@@ -246,8 +266,8 @@ class CineSearchApp(ctk.CTk):
 
     def _build_search_bar(self) -> None:
         """The plot field and its search button."""
-        bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.grid(row=1, column=0, sticky="ew", padx=32, pady=(24, 0))
+        bar = ctk.CTkFrame(self.content, fg_color="transparent")
+        bar.grid(row=1, column=0, sticky="ew", padx=24, pady=(20, 0))
         bar.grid_columnconfigure(0, weight=1)
 
         self.query = ctk.CTkEntry(
@@ -289,8 +309,10 @@ class CineSearchApp(ctk.CTk):
 
     def _build_controls(self) -> None:
         """Model, experiment setup and region selectors."""
-        controls = ctk.CTkFrame(self, fg_color="transparent")
-        controls.grid(row=2, column=0, sticky="ew", padx=32, pady=(18, 0))
+        controls = ctk.CTkFrame(self.content, fg_color="transparent")
+        controls.grid(row=2, column=0, sticky="ew", padx=24, pady=(16, 0))
+        controls.grid_columnconfigure(0, weight=1)
+        controls.grid_columnconfigure(4, weight=1)
         self.model_var = ctk.StringVar(value="BM25")
         self.setup_var = ctk.StringVar(value=SETUPS[0])
         self.region_var = ctk.StringVar(value=REGIONS[0])
@@ -302,10 +324,12 @@ class CineSearchApp(ctk.CTk):
         for column, (label, variable, values, width) in enumerate(groups):
             group = ctk.CTkFrame(controls, fg_color="transparent")
             group.grid(
-                row=0, column=column, sticky="w", padx=(0 if column == 0 else 24, 0)
+                row=0, column=column + 1, sticky="ew", padx=(0 if column == 0 else 24, 0)
             )
             group.grid_columnconfigure(0, weight=1)
-            self._caption(group, label).grid(row=0, column=0, sticky="w", pady=(0, 6))
+            caption = self._caption(group, label)
+            caption.configure(anchor="w")
+            caption.grid(row=0, column=0, sticky="w", pady=(0, 6))
             menu = ctk.CTkOptionMenu(
                 group,
                 variable=variable,
@@ -325,21 +349,22 @@ class CineSearchApp(ctk.CTk):
                 anchor="w",
                 command=self._on_control_change,
             )
-            menu.grid(row=1, column=0, sticky="w")
-            self._style_dropdown(menu)
+            menu.grid(row=1, column=0, sticky="ew")
 
     def _build_strip(self) -> None:
         """The preprocessing strip under the controls."""
-        self.strip = tk.Canvas(self, height=44, bg=BG, highlightthickness=0, bd=0)
-        self.strip.grid(row=3, column=0, sticky="ew", padx=32, pady=(18, 0))
+        self.strip = tk.Canvas(
+            self.content, height=44, bg=BG, highlightthickness=0, bd=0
+        )
+        self.strip.grid(row=3, column=0, sticky="ew", padx=24, pady=(16, 0))
         self._strip_trace = ("", "", "")
         self.strip.bind("<Configure>", lambda _e: self._draw_strip())
         self._draw_strip()
 
     def _build_results(self) -> None:
         """Heading, scrollable result list and the empty state."""
-        heading = ctk.CTkFrame(self, fg_color="transparent")
-        heading.grid(row=4, column=0, sticky="ew", padx=32, pady=(22, 8))
+        heading = ctk.CTkFrame(self.content, fg_color="transparent")
+        heading.grid(row=4, column=0, sticky="ew", padx=24, pady=(18, 8))
         heading.grid_columnconfigure(0, weight=1)
         self._caption(heading, "Ranked results", TEXT).grid(row=0, column=0, sticky="w")
         self.count = ctk.CTkLabel(
@@ -347,8 +372,8 @@ class CineSearchApp(ctk.CTk):
         )
         self.count.grid(row=0, column=1, sticky="e")
 
-        area = ctk.CTkFrame(self, fg_color="transparent")
-        area.grid(row=5, column=0, sticky="nsew", padx=(32, 18), pady=(0, 26))
+        area = ctk.CTkFrame(self.content, fg_color="transparent")
+        area.grid(row=5, column=0, sticky="nsew", padx=24, pady=(0, 18))
         area.grid_columnconfigure(0, weight=1)
         area.grid_rowconfigure(0, weight=1)
 
@@ -365,14 +390,8 @@ class CineSearchApp(ctk.CTk):
         )
         self.results.grid(row=0, column=0, sticky="nsew")
         self.results.grid_columnconfigure(0, weight=1)
-        self._bind_wheel(self.results)
-        frame_canvas = getattr(self.results, "_parent_canvas", None)
-        if frame_canvas is not None:
-            self._bind_wheel(frame_canvas)
 
         self.cards: list[dict[str, Any]] = []
-        self._wheel_pending = 0
-        self._wheel_job: str | None = None
 
         self.placeholder = ctk.CTkFrame(area, fg_color="transparent")
         self.placeholder.grid(row=0, column=0, sticky="nsew")
@@ -390,7 +409,7 @@ class CineSearchApp(ctk.CTk):
         self.phase_sub = ctk.CTkLabel(
             self.placeholder, text="", font=self.fonts["small"], text_color=MUTED
         )
-        self.phase_sub.grid(row=3, column=0, pady=(4, 18))
+        self.phase_sub.grid(row=3, column=0, pady=(6, 24))
 
         chips = ctk.CTkFrame(self.placeholder, fg_color="transparent")
         chips.grid(row=4, column=0)
@@ -398,8 +417,8 @@ class CineSearchApp(ctk.CTk):
             ctk.CTkButton(
                 chips,
                 text=text,
-                width=self.fonts["chip"].measure(text) + 26,
-                height=32,
+                width=self.fonts["chip"].measure(text) + 30,
+                height=38,
                 corner_radius=4,
                 border_width=1,
                 border_color=HAIRLINE,
@@ -408,7 +427,7 @@ class CineSearchApp(ctk.CTk):
                 text_color=MUTED,
                 font=self.fonts["chip"],
                 command=lambda value=text: self._run_example(value),
-            ).grid(row=0, column=column, padx=(0 if column == 0 else 8, 0))
+            ).grid(row=0, column=column, padx=(0 if column == 0 else 10, 0))
 
     # =========================================================================
     # Search callbacks
@@ -544,10 +563,27 @@ class CineSearchApp(ctk.CTk):
         )
         rank.grid(row=0, column=0, sticky="nw", padx=(16, 14), pady=(12, 0))
 
-        title = tk.Label(
-            card, text="", font=fonts["title"], fg=TEXT, bg=SURFACE, anchor="w",
-            justify="left",
+        title = tk.Text(
+            card,
+            height=1,
+            width=1,
+            wrap="word",
+            font=fonts["title"],
+            fg=TEXT,
+            bg=SURFACE,
+            selectbackground=SURFACE_HI,
+            selectforeground=TEXT,
+            bd=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            spacing1=0,
+            spacing3=0,
+            exportselection=True,
+            takefocus=True,
+            cursor="xterm",
         )
+        title.configure(state="disabled")
         title.grid(row=0, column=1, sticky="w", padx=(0, 12), pady=(12, 4))
 
         badges = tk.Frame(card, bg=SURFACE)
@@ -590,7 +626,6 @@ class CineSearchApp(ctk.CTk):
             "score": score,
         }
         self.cards.append(slot)
-        self._bind_wheel(card)
         card.bind("<Configure>", lambda event, s=slot: self._wrap_card(event, s))
 
     def _fill_card(self, index: int, result: dict[str, Any], best: float) -> None:
@@ -598,7 +633,12 @@ class CineSearchApp(ctk.CTk):
         slot = self.cards[index]
         slot["card"].grid()
         slot["rank"].configure(text=f"#{index + 1}", fg=TEXT if index == 0 else MUTED)
-        slot["title"].configure(text=f"{result['title']} ({result['year']})")
+        title = slot["title"]
+        title.configure(state="normal")
+        title.delete("1.0", "end")
+        title.insert("1.0", f"{result['title']} ({result['year']})")
+        lines = int(title.count("1.0", "end", "displaylines")[0])
+        title.configure(height=max(1, lines), state="disabled")
         slot["score"].configure(
             text=f"{result['score']:.4f}", fg=TEXT if index == 0 else MUTED
         )
@@ -629,52 +669,21 @@ class CineSearchApp(ctk.CTk):
         cached on each label and only rewritten when it actually changes.
         """
         width = max(240, event.width - self.META_W - self.SCORE_W - 60)
-        for key in ("title", "overview", "matched"):
+        for key in ("overview", "matched"):
             label = slot[key]
             if getattr(label, "_wrapped", None) != width:
                 label._wrapped = width  # type: ignore[attr-defined]
                 label.configure(wraplength=width)
 
+        title = slot["title"]
+        char_width = max(1, self.card_fonts["title"].measure("0"))
+        title_width = max(1, width // char_width)
+        if getattr(title, "_wrapped", None) != title_width:
+            title._wrapped = title_width  # type: ignore[attr-defined]
+            title.configure(width=title_width)
+        lines = int(title.count("1.0", "end", "displaylines")[0])
+        title.configure(height=max(1, lines))
 
-    # =========================================================================
-    # Wheel scrolling
-    # =========================================================================
-    def _bind_wheel(self, widget: Any) -> None:
-        """Bind the wheel on ``widget`` and everything inside it.
-
-        Tk delivers <MouseWheel> to the widget under the pointer, not to the
-        scrollable frame, so every title, badge and overview needs its own
-        binding or the list stops scrolling when the pointer is over a card.
-        """
-        widget.bind("<MouseWheel>", self._on_wheel)
-        widget.bind("<Button-4>", self._on_wheel)   # Linux wheel up
-        widget.bind("<Button-5>", self._on_wheel)   # Linux wheel down
-        for child in widget.winfo_children():
-            self._bind_wheel(child)
-
-    def _on_wheel(self, event: Any) -> str:
-        """Bank the notch; the scroll itself runs at most once per frame."""
-        if event.num == 4:
-            self._wheel_pending -= 20
-        elif event.num == 5:
-            self._wheel_pending += 20
-        else:
-            self._wheel_pending += -int(event.delta / 6)
-        if self._wheel_job is None:
-            self._wheel_job = self.after(16, self._apply_wheel)
-        return "break"
-
-    def _apply_wheel(self) -> None:
-        """Apply the banked scroll and let Tk finish the move before painting."""
-        self._wheel_job = None
-        step, self._wheel_pending = self._wheel_pending, 0
-        if not step:
-            return
-        canvas = getattr(self.results, "_parent_canvas", None)
-        if canvas is None:
-            return
-        canvas.yview_scroll(step, "units")
-        canvas.update_idletasks()
 
     # =========================================================================
     # Empty states
@@ -708,6 +717,13 @@ class CineSearchApp(ctk.CTk):
     # =========================================================================
     # Preprocessing strip
     # =========================================================================
+    def _refresh_strip(self, *_args: Any) -> None:
+        """Rescale the canvas fonts and redraw the pipeline strip."""
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+        for key, size in self.strip_sizes.items():
+            self.strip_fonts[key].configure(size=-round(size * scale))
+        self._draw_strip()
+
     def _draw_strip(self) -> None:
         """Lay the trace out on the strip, truncating it to the width."""
         canvas = self.strip
@@ -715,16 +731,19 @@ class CineSearchApp(ctk.CTk):
         width, height = canvas.winfo_width(), canvas.winfo_height()
         if width <= 1:
             return
-        round_rect(canvas, 0, 0, width, height, 6, fill=SURFACE, outline=HAIRLINE)
+        scale = ctk.ScalingTracker.get_widget_scaling(self)
+        round_rect(
+            canvas, 0, 0, width, height, 6 * scale, fill=SURFACE, outline=HAIRLINE
+        )
         label_font, text_font = self.strip_fonts["label"], self.strip_fonts["meta"]
         tokens, stems, expanded = self._strip_trace
         stems = "no content words" if stems in ("", "\u2014") else stems
         middle = height / 2
-        x = 18
+        x = 18 * scale
         canvas.create_text(
             x, middle, text="PIPELINE", anchor="w", font=label_font, fill=ACCENT
         )
-        x += measure(label_font, "PIPELINE") + 18
+        x += measure(label_font, "PIPELINE") + 18 * scale
 
         if not tokens:
             canvas.create_text(
@@ -735,10 +754,10 @@ class CineSearchApp(ctk.CTk):
             return
 
         arrow, dot = "\u2192", "\u00b7"
-        gap = 10
+        gap = 10 * scale
         arrow_w = measure(text_font, arrow) + gap * 2
         expanded_text = f"expanded: {expanded}"
-        room = width - 18 - x
+        room = width - 18 * scale - x
         full_tokens = measure(text_font, tokens)
         full_stems = measure(text_font, stems)
         full_expanded = measure(text_font, expanded_text)
@@ -756,7 +775,7 @@ class CineSearchApp(ctk.CTk):
         else:
             reserve = min(full_expanded, max(0, room // 3))
             space = room - arrow_w * 2 - reserve
-            if space < 90:
+            if space < 90 * scale:
                 reserve, space = 0, room - arrow_w
                 tail: tuple[tuple[str, str, int], ...] = ()
             else:
@@ -796,27 +815,28 @@ class CineSearchApp(ctk.CTk):
         # CTk fonts are used by CTk widgets; the strip draws on a plain canvas
         # and needs real Tk fonts for measuring.
         self.fonts = {
-            "display": self._ctk_font(32, semibold=True),
-            "label": self._ctk_font(10, mono=True),
-            "small": self._ctk_font(11, mono=True),
-            "control": self._ctk_font(13),
-            "button": self._ctk_font(13, semibold=True),
-            "field": self._ctk_font(15),
-            "headline": self._ctk_font(20),
-            "chip": self._ctk_font(11, mono=True),
-            "readout": self._ctk_font(24, mono=True),
+            "display": self._ctk_font(42, semibold=True),
+            "label": self._ctk_font(13, mono=True),
+            "small": self._ctk_font(14, mono=True),
+            "control": self._ctk_font(15),
+            "button": self._ctk_font(15, semibold=True),
+            "field": self._ctk_font(17),
+            "headline": self._ctk_font(27),
+            "chip": self._ctk_font(15, mono=True),
+            "readout": self._ctk_font(26, mono=True),
         }
+        self.strip_sizes = {"label": 12, "meta": 13}
         self.strip_fonts = {
-            "label": tkfont.Font(self, family=mono, size=10),
-            "meta": tkfont.Font(self, family=mono, size=11),
+            key: tkfont.Font(self, family=mono, size=-size)
+            for key, size in self.strip_sizes.items()
         }
         self.card_fonts = {
-            "rank": tkfont.Font(self, family=mono, size=13),
-            "title": tkfont.Font(self, family=semibold, size=18),
-            "body": tkfont.Font(self, family=sans, size=14),
-            "meta": tkfont.Font(self, family=mono, size=11),
-            "badge": tkfont.Font(self, family=mono, size=10),
-            "score": tkfont.Font(self, family=mono, size=18),
+            "rank": tkfont.Font(self, family=mono, size=15),
+            "title": tkfont.Font(self, family=semibold, size=20),
+            "body": tkfont.Font(self, family=sans, size=16),
+            "meta": tkfont.Font(self, family=mono, size=13),
+            "badge": tkfont.Font(self, family=mono, size=12),
+            "score": tkfont.Font(self, family=mono, size=20),
         }
 
     @staticmethod
@@ -843,52 +863,12 @@ class CineSearchApp(ctk.CTk):
             text_color=colour,
         )
 
-    def _style_dropdown(self, menu: Any) -> None:
-        """Strip the menu border and draw a crisp chevron on the button.
-
-        CTk's arrow is a three-point line with round caps and a third of the
-        size as stroke width, which reads as a blob. Same geometry, 2 px,
-        butt caps.
-        """
-        try:
-            popup = menu._dropdown_menu
-
-            def flatten() -> None:
-                popup.configure(borderwidth=0, activeborderwidth=0, relief="flat")
-
-            popup._configure_menu_for_platforms = flatten
-            flatten()
-        except AttributeError:
-            pass
-
-        def chevron(x: float, y: float, size: float) -> bool:
-            canvas = menu._canvas
-            arrow = None
-            for item in canvas.find_withtag("dropdown_arrow"):
-                if canvas.type(item) == "line":
-                    arrow = item
-                else:
-                    canvas.delete(item)
-            if arrow is None:
-                arrow = canvas.create_line(
-                    0, 0, 0, 0, tags="dropdown_arrow",
-                    width=2, capstyle=tk.BUTT, joinstyle=tk.MITER,
-                )
-                canvas.tag_raise("dropdown_arrow")
-            half, rise = 5.0, 2.6
-            canvas.coords(
-                arrow,
-                x - half, y - rise,
-                x, y + rise,
-                x + half, y - rise,
-            )
-            canvas.itemconfigure(arrow, fill=MUTED, width=2)
-            return False
-
-        try:
-            menu._draw_engine.draw_dropdown_arrow = chevron
-        except AttributeError:
-            pass
+    def _maximize_window(self) -> None:
+        """Fill the display with the platform's maximized-window attribute."""
+        if sys.platform.startswith("linux"):
+            self.attributes("-zoomed", True)
+        else:
+            self.state("zoomed")
 
     def _dark_titlebar(self) -> None:
         """Ask Windows to paint the title bar dark so it matches the window."""
@@ -915,6 +895,12 @@ class CineSearchApp(ctk.CTk):
             return
         for step in range(1, 11):
             self.after(step * 16, lambda a=step / 10: self.attributes("-alpha", a))
+
+    def destroy(self) -> None:
+        """Unregister the strip trackers before closing the window."""
+        ctk.ScalingTracker.remove_widget(self._refresh_strip, self)
+        ctk.AppearanceModeTracker.remove(self._refresh_strip)
+        super().destroy()
 
 
 def main() -> None:
