@@ -95,6 +95,106 @@ class SearchEngine:
             weights = {stem: 1.0 for stem in stems}
         else:
             weights = expand_query(stems)
+
+Three experiment setups share one engine:
+
+``baseline``
+    No query expansion, every field weighted ``1.0``. Scores are the Okapi
+    BM25 and TF-IDF cosine of the 50% check-in, unchanged.
+``expansion``
+    :func:`src.expander.expand_query` adds thesaurus synonyms at a decayed
+    weight, fields still weighted ``1.0``.
+``weighted_expansion``
+    Expansion plus the field multipliers, scored as BM25F (field-weighted
+    pseudo term frequency saturated once) and as weighted TF-IDF cosine.
+
+Only one thing changes between adjacent setups, so a benchmark comparison
+attributes a difference to expansion or to field weighting, never both.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import pickle
+from typing import Any
+
+from src.expander import expand_query
+from src.indexer import FIELDS, WEIGHTED_FIELDS
+from src.preprocessing import preprocess_with_trace
+from src.resources import get_resource_path
+
+K1 = 1.5
+B = 0.75
+
+#: Field multipliers of Setup 3. Defined once in the indexer, which also
+#: precomputes the matching L2 document norms (``doc_norms["weighted"]``).
+FIELD_WEIGHTS: dict[str, float] = dict(WEIGHTED_FIELDS)
+
+MODES = ("baseline", "expansion", "weighted_expansion")
+
+
+class SearchEngine:
+    """Rank catalog documents for a plain-English plot query."""
+
+    def __init__(
+        self,
+        index: dict[str, Any] | None = None,
+        documents: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Create a search engine from an index and catalog, or load both.
+
+        Args:
+            index: Prebuilt index; loaded from index.pkl when omitted.
+            documents: Catalog records; loaded from data/catalog.json when omitted.
+
+        Returns:
+            None.
+        """
+        if index is None:
+            with open(get_resource_path("index.pkl"), "rb") as handle:
+                index = pickle.load(handle)
+        if documents is None:
+            with open(
+                get_resource_path("data/catalog.json"), encoding="utf-8"
+            ) as handle:
+                documents = json.load(handle)
+        self.index = index
+        self.documents = {document["id"]: dict(document) for document in documents}
+
+    def search(
+        self,
+        query: str,
+        model: str = "bm25",
+        mode: str = "baseline",
+        top_k: int = 10,
+        region: str | None = None,
+    ) -> dict[str, Any]:
+        """Rank documents and return the query trace with the top-K results.
+
+        Args:
+            query: Plain-English plot description.
+            model: Either ``"bm25"`` or ``"tfidf"``.
+            mode: One of :data:`MODES`.
+            top_k: Maximum number of results.
+            region: Optional catalog region to keep (``"International"`` or
+                ``"Egyptian"``). Filtering happens before ``top_k`` truncates,
+                so a narrow region still fills the result list.
+
+        Returns:
+            Mapping with ``query_trace`` and ``results`` keys.
+        """
+        if model not in ("bm25", "tfidf"):
+            raise ValueError(f"unknown model: {model}")
+        if mode not in MODES:
+            raise ValueError(f"unknown mode: {mode}")
+
+        trace = preprocess_with_trace(query)
+        stems = list(dict.fromkeys(trace["stems"]))
+        if mode == "baseline":
+            weights = {stem: 1.0 for stem in stems}
+        else:
+            weights = expand_query(stems)
         trace["expanded_terms"] = [
             stem for stem, weight in weights.items() if weight < 1.0
         ]
@@ -128,6 +228,12 @@ class SearchEngine:
             self._score_bm25(terms, weights, scores)
 
         ranked = sorted(scores, key=lambda doc_id: (-scores[doc_id], doc_id))
+        if region is not None:
+            ranked = [
+                doc_id
+                for doc_id in ranked
+                if self.documents[doc_id].get("region") == region
+            ]
         results = []
         for doc_id in ranked[:top_k]:
             results.append(
