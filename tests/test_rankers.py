@@ -344,5 +344,93 @@ class SetupModeTests(unittest.TestCase):
                 self.assertEqual(scores, sorted(scores, reverse=True), f"{mode}/{model}")
 
 
+class RegionFilterTests(unittest.TestCase):
+    REGION_DOCUMENTS = [
+        {
+            "id": 1,
+            "title": "Heist One",
+            "type": "Movie",
+            "region": "International",
+            "year": 2001,
+            "keywords": [],
+            "genres": [],
+            "overview": "A heist crew robs a bank.",
+        },
+        {
+            "id": 2,
+            "title": "Heist Two",
+            "type": "Movie",
+            "region": "International",
+            "year": 2002,
+            "keywords": [],
+            "genres": [],
+            "overview": "A heist crew robs a bank twice.",
+        },
+        {
+            "id": 3,
+            "title": "Layla",
+            "type": "Movie",
+            "region": "Egyptian",
+            "year": 2003,
+            "keywords": [],
+            "genres": [],
+            "overview": "A heist crew robs a bank in Cairo.",
+        },
+    ]
+
+    def engine(self) -> SearchEngine:
+        """Return an engine over the three-document region fixture.
+
+        Args:
+            None.
+
+        Returns:
+            Engine whose only Egyptian document ranks last for ``"heist"``.
+        """
+        return SearchEngine(build_index(self.REGION_DOCUMENTS), self.REGION_DOCUMENTS)
+
+    def test_region_filter_keeps_only_that_region(self) -> None:
+        """Verify a filtered search returns documents from one region only.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
+        results = self.engine().search("heist", region="Egyptian")["results"]
+        self.assertEqual([result["doc_id"] for result in results], [3])
+        self.assertEqual([result["region"] for result in results], ["Egyptian"])
+
+    def test_region_filter_applies_before_the_top_k_cut(self) -> None:
+        """Verify a region's best document survives a one-result cut.
+
+        Filtering after truncation loses every document ranked below ``top_k``,
+        so a narrow region could report no matches while matches exist.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
+        engine = self.engine()
+        unfiltered = engine.search("heist", top_k=1)
+        self.assertEqual([result["doc_id"] for result in unfiltered["results"]], [1])
+        filtered = engine.search("heist", top_k=1, region="Egyptian")
+        self.assertEqual([result["doc_id"] for result in filtered["results"]], [3])
+
+    def test_unknown_region_returns_no_results(self) -> None:
+        """Verify an unknown region filters everything out instead of raising.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
+        self.assertEqual(self.engine().search("heist", region="Atlantis")["results"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
