@@ -50,6 +50,11 @@ SETUPS = (
     "Setup 2: Synonym Expansion",
     "Setup 3: Field Weighting + Expansion",
 )
+SETUP_MODES: dict[str, str] = {
+    SETUPS[0]: "baseline",
+    SETUPS[1]: "expansion",
+    SETUPS[2]: "weighted_expansion",
+}
 REGIONS = ("All", "International", "Egyptian")
 EXAMPLES = (
     "chemistry teacher cooks drugs",
@@ -944,7 +949,10 @@ class CineSearchApp(ctk.CTk):
         region = self.region_var.get()
         started = time.perf_counter()
         output = self.engine.search(
-            query, model=model, top_k=TOP_K if region == "All" else TOP_K * 5
+            query,
+            model=model,
+            mode=SETUP_MODES[setup],
+            top_k=TOP_K if region == "All" else TOP_K * 5,
         )
         elapsed = (time.perf_counter() - started) * 1000
         results = [
@@ -957,8 +965,7 @@ class CineSearchApp(ctk.CTk):
         self._strip_trace = (tokens, stems, expanded)
         self._draw_strip()
         self.latency.configure(text=f"{elapsed:.1f}", text_color=TEXT)
-        note = "" if setup == SETUPS[0] else " \u00b7 setup pending #7/#8"
-        self.count.configure(text=f"{len(results)} results{note}" if results else "")
+        self.count.configure(text=f"{len(results)} results" if results else "")
         if not output["query_trace"]["stems"]:
             self.phase = "filler"
         elif results:
