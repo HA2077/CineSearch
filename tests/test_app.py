@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import unittest
 
-from src.app import field_breakdown, mix, placeholder_copy, snippet, trace_parts
+from src.app import (
+    SETUP_MODES,
+    SETUPS,
+    field_breakdown,
+    mix,
+    placeholder_copy,
+    snippet,
+    trace_parts,
+)
+from src.rankers import MODES
 
 
 class FormattingTests(unittest.TestCase):
@@ -66,6 +75,18 @@ class EmptyStateTests(unittest.TestCase):
         self.assertEqual(placeholder_copy("filler", "Egyptian"), placeholder_copy("filler", "All"))
         self.assertEqual(placeholder_copy("start")[0], "START HERE")
         self.assertEqual(placeholder_copy("filler")[0], "NO KEYWORDS")
+
+
+class SetupSelectorTests(unittest.TestCase):
+    def test_every_setup_label_selects_one_engine_mode(self) -> None:
+        """Verify the selector offers each setup once and maps it in order.
+
+        The three labels are the demo's headline control; a label wired to the
+        wrong mode would silently show setup 1 while claiming setup 2.
+        """
+        self.assertEqual(tuple(SETUP_MODES), SETUPS)
+        self.assertEqual(tuple(SETUP_MODES.values()), MODES)
+        self.assertEqual(len(set(SETUP_MODES.values())), len(SETUPS))
 
 
 class ColourTests(unittest.TestCase):
