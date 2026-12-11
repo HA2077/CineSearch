@@ -131,12 +131,37 @@ class WindowTests(unittest.TestCase):
         app.state.assert_called_once_with("zoomed")
         app.attributes.assert_not_called()
 
+    def test_content_panel_has_a_hairline_border(self) -> None:
+        """Verify the bounded content frame is created with a subtle border."""
+        source = inspect.getsource(CineSearchApp.__init__)
+        self.assertIn("self.content = ctk.CTkFrame(", source)
+        self.assertIn("border_width=1", source)
+        self.assertIn("border_color=HAIRLINE", source)
+
+    def test_control_groups_are_centered_with_text_at_start(self) -> None:
+        """Verify the group block is centered but caption and menu align left."""
+        source = inspect.getsource(CineSearchApp._build_controls)
+        self.assertIn("grid_columnconfigure(4, weight=1)", source)
+        self.assertIn("column=column + 1", source)
+        self.assertIn('caption.configure(anchor="w")', source)
+        self.assertIn('caption.grid(row=0, column=0, sticky="w"', source)
+        self.assertIn('anchor="w",', source)
+        self.assertIn("command=self._on_control_change,", source)
+
     def test_centered_grid_and_delayed_maximize_are_wired(self) -> None:
-        """Verify the window sets spacer columns and schedules maximization."""
+        """Verify the wide center band and scheduled maximization."""
         source = inspect.getsource(CineSearchApp.__init__)
         self.assertIn("grid_columnconfigure(2, weight=1)", source)
-        self.assertIn("minsize=960", source)
+        self.assertIn("grid_columnconfigure(1, minsize=1040, weight=8)", source)
+        self.assertIn("padx=(12, 12)", source)
         self.assertIn("self.after(0, self._maximize_window)", source)
+
+    def test_font_sizes_were_bumped(self) -> None:
+        """Verify the modest two-pixel type increase across the ramps."""
+        source = inspect.getsource(CineSearchApp._build_fonts)
+        self.assertIn('"control": self._ctk_font(15)', source)
+        self.assertIn('"title": tkfont.Font(self, family=semibold, size=20)', source)
+        self.assertIn('"label": 12, "meta": 13', source)
 
     def test_reduced_motion_environment_override(self) -> None:
         """Verify CINESEARCH_MOTION forces motion on without Windows APIs."""
