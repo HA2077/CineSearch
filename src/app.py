@@ -21,8 +21,7 @@ from typing import Any
 
 import customtkinter as ctk
 
-from src.preprocessing import stem_tokens
-from src.rankers import MODELS as RANKING_MODELS, MODES as RANKING_MODES, SearchEngine
+from src.rankers import MODES as RANKING_MODES, SearchEngine
 
 # =============================================================================
 # Palette
@@ -39,23 +38,15 @@ MUTED = "#B5BAC1"
 ACCENT = "#F5C518"
 INK = "#141414"
 
-# --- motion ---------------------------------------------------------------
-FRAME_MS = 16
-WHEEL_PX = 46
-HOVER_RATE = 16.0  # button and chip fills
-CARET_RATE = 20.0  # carets and indicators
-
-#: Display label -> engine model. The values must stay the names
-#: :data:`src.rankers.MODELS` accepts, which ``tests/test_app.py`` checks.
+# =============================================================================
+# Catalog of choices and limits
+# =============================================================================
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
-
 SETUPS = (
     "Setup 1: Baseline",
     "Setup 2: Synonym Expansion",
     "Setup 3: Field Weighting + Expansion",
 )
-#: Each setup label selects one engine mode, in the order of
-#: :data:`src.rankers.MODES`, so the selector cannot drift from the ranking code.
 SETUP_MODES: dict[str, str] = dict(zip(SETUPS, RANKING_MODES))
 REGIONS = ("All", "International", "Egyptian")
 EXAMPLES = (
@@ -430,30 +421,25 @@ class CineSearchApp(ctk.CTk):
             return "break"
 
         model = MODELS[self.model_var.get()]
+        setup = self.setup_var.get()
         region = self.region_var.get()
         started = time.perf_counter()
         output = self.engine.search(
-            query, model=model, top_k=TOP_K if region == "All" else TOP_K * 5
+            query,
+            model=model,
+            mode=SETUP_MODES[setup],
+            top_k=TOP_K,
+            region=None if region == "All" else region,
         )
         elapsed = (time.perf_counter() - started) * 1000
 
-        # The engine always returns TOP_K results; the region filter can drop
-        # some of them, so ask for more when a filter is on and slice back.
-        results = [
-            result
-            for result in output["results"]
-            if region == "All" or result["region"] == region
-        ][:TOP_K]
+        results = output["results"]
 
         tokens, stems, expanded = trace_parts(output["query_trace"])
         self._strip_trace = (tokens, stems, expanded)
         self._draw_strip()
         self.latency.configure(text=f"{elapsed:.1f}", text_color=TEXT)
-
-        # Setups 2 and 3 are menu entries only until #7 and #8 land. Saying so
-        # in the header is cheaper than a dialog and keeps the demo honest.
-        note = "" if self.setup_var.get() == SETUPS[0] else " \u00b7 setup pending #7/#8"
-        self.count.configure(text=f"{len(results)} results{note}" if results else "")
+        self.count.configure(text=f"{len(results)} results" if results else "")
 
         if not output["query_trace"]["stems"]:
             self._show_placeholder("filler")
@@ -515,15 +501,6 @@ class CineSearchApp(ctk.CTk):
         Cards are built once and reused. Creating ten cards of widgets costs
         about a second on this machine, and the demo searches repeatedly, so a
         second search only rewrites the text that changed.
-    @staticmethod
-    def _style_dropdown(menu: Any) -> None:
-        """Strip the native menu border and draw a crisp chevron on the button.
-
-        CTk draws the arrow as a glyph of its ``CustomTkinter_shapes_font``,
-        and it registers that font on Windows only, so on any other machine the
-        button shows a literal ``Y``. The chevron is a drawn line instead, at
-        2 px with butt caps and the glyph's own geometry, so it needs no font
-        and its edges stay sharp at any scale.
         """
         while len(self.cards) < len(results):
             self._build_card()
@@ -573,48 +550,24 @@ class CineSearchApp(ctk.CTk):
         )
         title.grid(row=0, column=1, sticky="w", padx=(0, 12), pady=(12, 4))
 
-        def chevron(x: float, y: float, size: float) -> bool:
-            """Draw the arrow as a two-point-wide line, replacing CTk's glyph."""
-            canvas = menu._canvas
-            existing = canvas.find_withtag("dropdown_arrow")
-            if existing and canvas.type(existing[0]) != "line":
-                # CTk has already drawn its font glyph here; the tag alone does
-                # not tell it apart from our line, so drop it by item type.
-                canvas.delete(*existing)
-                existing = ()
-            if not existing:
-                canvas.create_line(
-                    0, 0, 0, 0, tags="dropdown_arrow",
-                    width=2, capstyle=tk.BUTT, joinstyle=tk.MITER,
-                )
-                canvas.tag_raise("dropdown_arrow")
-            half, rise = size / 2, size / 5
-            canvas.coords(
-                "dropdown_arrow",
-                x - half, y - rise,
-                x, y + rise,
-                x + half, y - rise,
+        badges = tk.Frame(card, bg=SURFACE)
+        badges.grid(row=1, column=1, sticky="w", padx=(0, 12))
+        pills = []
+        # Five slots cover type, region and up to three genres.
+        for column in range(5):
+            pill = tk.Label(
+                badges, text="", font=fonts["badge"], fg=MUTED, bg=SURFACE_HI,
+                padx=7, pady=2,
             )
-            canvas.itemconfigure(
-                "dropdown_arrow",
-                fill=menu._apply_appearance_mode(menu._text_color),
-                width=2,
-            )
-            return False
+            pill.grid(row=0, column=column, padx=(0, 6))
+            pill.grid_remove()
+            pills.append(pill)
 
-        try:
-            menu._draw_engine.draw_dropdown_arrow = chevron
-            # The menu drew its glyph while it was being constructed, so swap it
-            # now rather than waiting for the next resize to call the patch.
-            chevron(
-                menu._apply_widget_scaling(
-                    menu._current_width - menu._current_height / 2
-                ),
-                menu._apply_widget_scaling(menu._current_height / 2),
-                menu._apply_widget_scaling(menu._current_height / 3),
-            )
-        except AttributeError:
-            pass
+        overview = tk.Label(
+            card, text="", font=fonts["body"], fg=MUTED, bg=SURFACE, anchor="w",
+            justify="left", wraplength=640,
+        )
+        overview.grid(row=2, column=1, sticky="ew", padx=(0, 12), pady=(8, 4))
 
         matched = tk.Label(
             card, text="", font=fonts["meta"], fg=MUTED, bg=SURFACE, anchor="w",
@@ -910,19 +863,26 @@ class CineSearchApp(ctk.CTk):
 
         def chevron(x: float, y: float, size: float) -> bool:
             canvas = menu._canvas
-            if not canvas.find_withtag("dropdown_arrow"):
-                canvas.create_line(
+            arrow = None
+            for item in canvas.find_withtag("dropdown_arrow"):
+                if canvas.type(item) == "line":
+                    arrow = item
+                else:
+                    canvas.delete(item)
+            if arrow is None:
+                arrow = canvas.create_line(
                     0, 0, 0, 0, tags="dropdown_arrow",
                     width=2, capstyle=tk.BUTT, joinstyle=tk.MITER,
                 )
+                canvas.tag_raise("dropdown_arrow")
             half, rise = 5.0, 2.6
             canvas.coords(
-                "dropdown_arrow",
+                arrow,
                 x - half, y - rise,
                 x, y + rise,
                 x + half, y - rise,
             )
-            canvas.itemconfigure("dropdown_arrow", fill=MUTED, width=2)
+            canvas.itemconfigure(arrow, fill=MUTED, width=2)
             return False
 
         try:
