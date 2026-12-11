@@ -163,6 +163,16 @@ class WindowTests(unittest.TestCase):
         self.assertIn('"title": tkfont.Font(self, family=semibold, size=20)', source)
         self.assertIn('"label": 12, "meta": 13', source)
 
+    def test_result_title_is_read_only_selectable_text(self) -> None:
+        """Verify movie names can be highlighted without being editable."""
+        build = inspect.getsource(CineSearchApp._build_card)
+        self.assertIn("title = tk.Text(", build)
+        self.assertIn("exportselection=True", build)
+        self.assertIn('title.configure(state="disabled")', build)
+        fill = inspect.getsource(CineSearchApp._fill_card)
+        self.assertIn('title.delete("1.0", "end")', fill)
+        self.assertIn('title.insert("1.0"', fill)
+
     def test_reduced_motion_environment_override(self) -> None:
         """Verify CINESEARCH_MOTION forces motion on without Windows APIs."""
         with patch.dict(os.environ, {"CINESEARCH_MOTION": "1"}):

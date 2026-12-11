@@ -563,10 +563,27 @@ class CineSearchApp(ctk.CTk):
         )
         rank.grid(row=0, column=0, sticky="nw", padx=(16, 14), pady=(12, 0))
 
-        title = tk.Label(
-            card, text="", font=fonts["title"], fg=TEXT, bg=SURFACE, anchor="w",
-            justify="left",
+        title = tk.Text(
+            card,
+            height=1,
+            width=1,
+            wrap="word",
+            font=fonts["title"],
+            fg=TEXT,
+            bg=SURFACE,
+            selectbackground=SURFACE_HI,
+            selectforeground=TEXT,
+            bd=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            spacing1=0,
+            spacing3=0,
+            exportselection=True,
+            takefocus=True,
+            cursor="xterm",
         )
+        title.configure(state="disabled")
         title.grid(row=0, column=1, sticky="w", padx=(0, 12), pady=(12, 4))
 
         badges = tk.Frame(card, bg=SURFACE)
@@ -616,7 +633,12 @@ class CineSearchApp(ctk.CTk):
         slot = self.cards[index]
         slot["card"].grid()
         slot["rank"].configure(text=f"#{index + 1}", fg=TEXT if index == 0 else MUTED)
-        slot["title"].configure(text=f"{result['title']} ({result['year']})")
+        title = slot["title"]
+        title.configure(state="normal")
+        title.delete("1.0", "end")
+        title.insert("1.0", f"{result['title']} ({result['year']})")
+        lines = int(title.count("1.0", "end", "displaylines")[0])
+        title.configure(height=max(1, lines), state="disabled")
         slot["score"].configure(
             text=f"{result['score']:.4f}", fg=TEXT if index == 0 else MUTED
         )
@@ -647,11 +669,20 @@ class CineSearchApp(ctk.CTk):
         cached on each label and only rewritten when it actually changes.
         """
         width = max(240, event.width - self.META_W - self.SCORE_W - 60)
-        for key in ("title", "overview", "matched"):
+        for key in ("overview", "matched"):
             label = slot[key]
             if getattr(label, "_wrapped", None) != width:
                 label._wrapped = width  # type: ignore[attr-defined]
                 label.configure(wraplength=width)
+
+        title = slot["title"]
+        char_width = max(1, self.card_fonts["title"].measure("0"))
+        title_width = max(1, width // char_width)
+        if getattr(title, "_wrapped", None) != title_width:
+            title._wrapped = title_width  # type: ignore[attr-defined]
+            title.configure(width=title_width)
+        lines = int(title.count("1.0", "end", "displaylines")[0])
+        title.configure(height=max(1, lines))
 
 
     # =========================================================================
