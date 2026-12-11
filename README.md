@@ -19,7 +19,7 @@ Delivered:
 .venv/bin/python -m src.app
 ```
 
-A plot box, three selectors, the preprocessing strip and the ranked list. The strip shows what the tokeniser did with the query (tokens, stems, expanded terms), which is the part worth having on screen during the demo. Changing the model or the region reruns the last query.
+A plot box, three selectors, the preprocessing strip and the ranked list. The strip shows what the tokeniser did with the query (tokens, stems, expanded terms), which is the part worth having on screen during the demo. Changing the model, the setup or the region reruns the last query.
 
 Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. The three setups run what they say: 1 is the baseline, 2 adds thesaurus expansion, 3 adds expansion plus the field multipliers.
 
