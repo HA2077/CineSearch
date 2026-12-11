@@ -93,6 +93,41 @@ def field_breakdown(result: dict[str, Any]) -> str:
     return f"Matched: {matched}    Fields: {counts}"
 
 
+EMPTY_STATES: dict[str, tuple[str, str, str]] = {
+    "start": (
+        "START HERE",
+        "Describe a plot, a character or a mood.",
+        "The engine reads titles, keywords, genres and overviews.",
+    ),
+    "nomatch": (
+        "NO MATCHES",
+        "Nothing in the catalog matches that plot.",
+        "Try fewer or more general words.",
+    ),
+    "filler": (
+        "NO KEYWORDS",
+        "That query is all filler words.",
+        "Describe what happens, not just who or when.",
+    ),
+}
+
+
+def placeholder_copy(phase: str, region: str = "All") -> tuple[str, str, str]:
+    """Return the caption, headline and subline of the empty-state panel.
+
+    A region filter can empty the list while the catalog still holds matches,
+    so the no-match copy names the active region instead of claiming that
+    nothing matches at all.
+    """
+    if phase == "nomatch" and region not in ("", "All"):
+        return (
+            "NO MATCHES",
+            f"Nothing in {region} titles matches that plot.",
+            "Set Region to All, or try fewer or more general words.",
+        )
+    return EMPTY_STATES.get(phase, EMPTY_STATES["start"])
+
+
 def mix(start: str, end: str, t: float) -> str:
     """Blend two ``#rrggbb`` colours by ``t`` in ``[0, 1]``."""
     pairs = zip(
@@ -1017,24 +1052,9 @@ class CineSearchApp(ctk.CTk):
         sub_font = self.fonts["subhint"]
         chip_font = self.fonts["chip"]
 
-        copy = {
-            "start": (
-                "START HERE",
-                "Describe a plot, a character or a mood.",
-                "The engine reads titles, keywords, genres and overviews.",
-            ),
-            "nomatch": (
-                "NO MATCHES",
-                "Nothing in the catalog matches that plot.",
-                "Try fewer or more general words.",
-            ),
-            "filler": (
-                "NO KEYWORDS",
-                "That query is all filler words.",
-                "Describe what happens, not just who or when.",
-            ),
-        }
-        caption, headline, subline = copy.get(self.phase, copy["start"])
+        caption, headline, subline = placeholder_copy(
+            self.phase, self.region_var.get()
+        )
 
         rows: list[list[tuple[str, int]]] = []
         row: list[tuple[str, int]] = []
