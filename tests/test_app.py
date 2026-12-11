@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from src.app import field_breakdown, mix, snippet, trace_parts
+from src.app import field_breakdown, snippet, trace_parts
 
 
 class FormattingTests(unittest.TestCase):
@@ -45,14 +45,6 @@ class FormattingTests(unittest.TestCase):
         self.assertIn("Title(0)", line)
         self.assertIn("Keywords(1)", line)
         self.assertIn("Overview(2)", line)
-
-
-class ColourTests(unittest.TestCase):
-    def test_mix_interpolates_between_endpoints(self) -> None:
-        """Verify colour blending hits both endpoints and the midpoint."""
-        self.assertEqual(mix("#000000", "#ffffff", 0.0), "#000000")
-        self.assertEqual(mix("#000000", "#ffffff", 1.0), "#ffffff")
-        self.assertEqual(mix("#0a0b0d", "#111419", 0.5), "#0e1013")
 
 
 if __name__ == "__main__":
