@@ -25,7 +25,14 @@ CineSearch/
 │   └── app.py                   # CustomTkinter desktop GUI
 ├── index.pkl                    # Pre-built serialized inverted index
 ├── requirements.txt             # Pinned Python dependencies
-├── CineSearch.spec              # PyInstaller build spec
+├── requirements-build.txt       # Runtime + packaging + test pins for the .exe build
+├── CineSearch.spec              # PyInstaller build spec (committed, not ignored)
+├── packaging/
+│   ├── hooks/
+│   │   └── hook-customtkinter.py  # Ships CTk theme/font/icon assets without importing CTk
+│   └── verify_bundle.py         # Checks the report from `--self-check`
+├── .github/workflows/
+│   └── windows-exe.yml          # Builds and smoke-tests dist/CineSearch.exe on windows-latest
 ├── .gitignore                   # Excludes data/raw/, build/, dist/, __pycache__/
 ├── PLAN.md                      # Concise project architecture & milestones
 └── AGENTS.md                    # This file
@@ -109,13 +116,13 @@ python -m src.evaluate
 # 5. Run the test suite from the pinned virtualenv
 .venv/bin/python -m pytest -q
 
-# 6. Build standalone single-file Windows executable
-pyinstaller --noconfirm --onefile --windowed --name CineSearch \
-  --collect-all customtkinter \
-  --add-data "index.pkl;." \
-  --add-data "data/catalog.json;data" \
-  --add-data "data/synonyms.json;data" \
-  src/app.py
+# 6. Build the standalone single-file executable (dist/CineSearch.exe on Windows)
+pip install -r requirements-build.txt
+pyinstaller --noconfirm CineSearch.spec
+
+# 7. Check a build without opening the window
+dist/CineSearch.exe --self-check --self-check-out selfcheck.json
+python packaging/verify_bundle.py selfcheck.json
 ```
 
-CustomTkinter 6.0 with PyInstaller 6.22+ bundles CTk theme and font files through its hook; `--collect-all customtkinter` stays as a fallback. Runtime resources must load through `get_resource_path` so `--onefile` finds them under `sys._MEIPASS`; build on Windows for a Windows `.exe`.
+`CineSearch.spec` is source: it is committed, and `.gitignore` keeps its `*.spec` rule from swallowing it. The spec adds `index.pkl`, `data/catalog.json` and `data/synonyms.json` at the relative paths `get_resource_path` resolves under `sys._MEIPASS`, and `packaging/hooks/hook-customtkinter.py` adds CustomTkinter's theme, font and icon assets by walking the installed package instead of importing it, so the build works on a machine without Tk bindings. The `--collect-all customtkinter` command line from issue #11 still works on Windows, but the spec is the one the workflow uses and the one to keep in step with the code. Build on Windows for a Windows `.exe`: PyInstaller cannot cross-compile.
