@@ -28,6 +28,8 @@ MANIFEST
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+# ... except the CineSearch build spec, which is source and must be committed
+!CineSearch.spec
 
 # Unit test / coverage reports
 htmlcov/
