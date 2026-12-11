@@ -72,6 +72,7 @@ CineSearch/
 }
 ```
 - Original query stems receive weight `1.0`; expanded synonyms receive decayed weight `0.45` (capped at 3 synonyms per term).
+- Keep every expansion discriminating: a synonym that appears in more than a fifth of the catalog cannot separate films, so it does not belong in the thesaurus (`tests/test_expander.py` enforces the ceiling).
 
 ### `data/qrels.json`
 ```json
