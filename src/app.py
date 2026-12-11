@@ -12,9 +12,17 @@ a title or an overview.
 
 from __future__ import annotations
 
+import sys
+
+# A packaged build has to prove its bundled data resolves even where no Tk
+# bindings exist, so --self-check runs before the GUI toolkit is imported.
+if __name__ == "__main__" and "--self-check" in sys.argv:
+    from src.selfcheck import main as _self_check
+
+    raise SystemExit(_self_check(sys.argv[1:]))
+
 import ctypes
 import os
-import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
