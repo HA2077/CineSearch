@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from src.app import field_breakdown, mix, snippet, trace_parts
+from src.app import field_breakdown, mix, placeholder_copy, snippet, trace_parts
 
 
 class FormattingTests(unittest.TestCase):
@@ -45,6 +45,27 @@ class FormattingTests(unittest.TestCase):
         self.assertIn("Title(0)", line)
         self.assertIn("Keywords(1)", line)
         self.assertIn("Overview(2)", line)
+
+
+class EmptyStateTests(unittest.TestCase):
+    def test_nomatch_names_the_active_region(self) -> None:
+        """Verify a filtered no-match state blames the region, not the catalog."""
+        caption, headline, subline = placeholder_copy("nomatch", "Egyptian")
+        self.assertEqual(caption, "NO MATCHES")
+        self.assertIn("Egyptian", headline)
+        self.assertIn("All", subline)
+
+    def test_nomatch_without_a_region_keeps_the_catalog_copy(self) -> None:
+        """Verify the unfiltered no-match state still says nothing matches."""
+        headline = placeholder_copy("nomatch", "All")[1]
+        self.assertEqual(headline, "Nothing in the catalog matches that plot.")
+
+    def test_other_states_ignore_the_region(self) -> None:
+        """Verify the start and filler states read the same in every region."""
+        self.assertEqual(placeholder_copy("start", "Egyptian"), placeholder_copy("start", "All"))
+        self.assertEqual(placeholder_copy("filler", "Egyptian"), placeholder_copy("filler", "All"))
+        self.assertEqual(placeholder_copy("start")[0], "START HERE")
+        self.assertEqual(placeholder_copy("filler")[0], "NO KEYWORDS")
 
 
 class ColourTests(unittest.TestCase):
