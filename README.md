@@ -21,7 +21,42 @@ Delivered:
 
 A plot box, three selectors, the preprocessing strip and the ranked list. The strip shows what the tokeniser did with the query (tokens, stems, expanded terms), which is the part worth having on screen during the demo. Changing the model, the setup or the region reruns the last query.
 
-Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. The three setups run what they say: 1 is the baseline, 2 adds thesaurus expansion, 3 adds expansion plus the field multipliers. The GUI targets CustomTkinter 6.0; its single-file Windows build relies on PyInstaller 6.22+ collecting CTk theme and font assets, with all data files loaded through `get_resource_path` from the `_MEIPASS` unpack directory.
+Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. The three setups run what they say: 1 is the baseline, 2 adds thesaurus expansion, 3 adds expansion plus the field multipliers. The GUI targets CustomTkinter 6.0; its single-file Windows build is described under [Windows executable](#windows-executable), and every data file is loaded through `get_resource_path` from the `_MEIPASS` unpack directory.
+
+## Windows executable
+
+The single-file build is driven by `CineSearch.spec`, so one command works on every platform:
+
+```bash
+pip install -r requirements-build.txt
+pyinstaller --noconfirm CineSearch.spec
+```
+
+`requirements-build.txt` pins the runtime, packaging and test dependencies the build needs, and its pins match `requirements.txt`.
+
+That writes `dist/CineSearch.exe` on Windows and `dist/CineSearch` on Linux and macOS. The spec adds `index.pkl`, `data/catalog.json` and `data/synonyms.json` at the paths `src/resources.py` resolves from `sys._MEIPASS`, and `packaging/hooks/hook-customtkinter.py` adds CustomTkinter's theme, font and icon assets.
+
+`.github/workflows/windows-exe.yml` builds the executable on `windows-latest` for pushes to `main` and for pull requests, runs it outside the project tree, and uploads the `.exe` with the JSON report its own `--self-check` wrote. That run is the Windows verification. A build made on Linux proves the spec, the bundled data and the search engine, but it cannot open the window.
+
+Check a build by hand:
+
+```bash
+dist/CineSearch.exe --self-check --self-check-out selfcheck.json
+python packaging/verify_bundle.py selfcheck.json
+```
+
+`--self-check` loads the index, the catalog and the thesaurus exactly as the window does, runs one query through both models and all three setups, and writes the result. It needs no display, so it also works on a headless machine.
+
+The `--add-data` command line from issue #11 still works if you prefer it; on Windows it is:
+
+```bash
+pyinstaller --noconfirm --onefile --windowed --name CineSearch \
+  --collect-all customtkinter \
+  --add-data "index.pkl;." \
+  --add-data "data/catalog.json;data" \
+  --add-data "data/synonyms.json;data" \
+  src/app.py
+```
 
 ## Dataset
 
