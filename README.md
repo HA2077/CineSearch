@@ -19,9 +19,9 @@ Delivered:
 .venv/bin/python -m src.app
 ```
 
-A plot box, three selectors, the preprocessing strip and the ranked list. The strip shows what the tokeniser did with the query (tokens, stems, expanded terms), which is the part worth having on screen during the demo. Changing the model or the region reruns the last query.
+A plot box, three selectors, the preprocessing strip and the ranked list. The strip shows what the tokeniser did with the query (tokens, stems, expanded terms), which is the part worth having on screen during the demo. Changing the model, the setup or the region reruns the last query.
 
-Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. Setups 2 and 3 are selectable but still run setup 1 and label themselves "setup pending #7/#8", because the ranking changes behind them are not in yet.
+Type a plot and press Enter or hit Search. `/` jumps to the box, Escape clears it. The three setups run what they say: 1 is the baseline, 2 adds thesaurus expansion, 3 adds expansion plus the field multipliers.
 
 ## Dataset
 
@@ -40,10 +40,12 @@ pip install -r requirements.txt
 
 ## Retrieval
 
-- Indexed fields: `title`, `keywords`, `genres`, `overview`. Baseline uses equal field weights; issue #8 will add 2.5 / 2.0 / 1.5 / 1.0.
+- Setups: `baseline` (no expansion, equal weights), `expansion` (thesaurus synonyms from `data/synonyms.json` at weight 0.45), `weighted_expansion` (expansion plus the field multipliers: BM25F under BM25, weighted cosine under TF-IDF).
+
+- Indexed fields: `title`, `keywords`, `genres`, `overview`. Setup 1 uses equal field weights; Setup 3 uses 2.5 / 2.0 / 1.5 / 1.0.
 - BM25 uses `k1 = 1.5`, `b = 0.75`. TF-IDF uses sublinear TF `1 + log(tf)`, IDF `log(N/df)`, and cosine normalization by precomputed L2 norms.
 - Equal scores break by ascending `doc_id`; reported scores are rounded to four decimals.
-- Field-length averages include only documents where that field has tokens. Baseline BM25 therefore uses `avgdl = 51.86` (sum of per-field averages) versus the corpus mean total length of `40.37`. This is inflated but consistent with the per-field normalization planned for BM25F in issue #8.
+- Field-length averages include only documents where that field has tokens. Baseline BM25 therefore uses `avgdl = 51.86` (sum of per-field averages) versus the corpus mean total length of `40.37`. This is inflated but consistent with the per-field normalization BM25F uses in Setup 3.
 
 ## Usage
 
@@ -60,4 +62,4 @@ Each result contains `doc_id`, `score`, `matched_terms`, `field_hits` and the fu
 
 ## Remaining Work (December 15)
 
-#7 (synonym expansion), #8 (field weighting), #9 (benchmark qrels), #10 (evaluation harness), #11 (Windows packaging), #12 (final report).
+#9 (benchmark qrels), #10 (evaluation harness), #11 (Windows packaging), #12 (final report).

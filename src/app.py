@@ -21,7 +21,8 @@ from typing import Any
 
 import customtkinter as ctk
 
-from src.rankers import SearchEngine
+from src.preprocessing import stem_tokens
+from src.rankers import MODELS as RANKING_MODELS, MODES as RANKING_MODES, SearchEngine
 
 # =============================================================================
 # Palette
@@ -38,15 +39,24 @@ MUTED = "#B5BAC1"
 ACCENT = "#F5C518"
 INK = "#141414"
 
-# =============================================================================
-# Catalog of choices and limits
-# =============================================================================
+# --- motion ---------------------------------------------------------------
+FRAME_MS = 16
+WHEEL_PX = 46
+HOVER_RATE = 16.0  # button and chip fills
+CARET_RATE = 20.0  # carets and indicators
+
+#: Display label -> engine model. The values must stay the names
+#: :data:`src.rankers.MODELS` accepts, which ``tests/test_app.py`` checks.
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
+
 SETUPS = (
     "Setup 1: Baseline",
     "Setup 2: Synonym Expansion",
     "Setup 3: Field Weighting + Expansion",
 )
+#: Each setup label selects one engine mode, in the order of
+#: :data:`src.rankers.MODES`, so the selector cannot drift from the ranking code.
+SETUP_MODES: dict[str, str] = dict(zip(SETUPS, RANKING_MODES))
 REGIONS = ("All", "International", "Egyptian")
 EXAMPLES = (
     "chemistry teacher cooks drugs",
@@ -505,6 +515,15 @@ class CineSearchApp(ctk.CTk):
         Cards are built once and reused. Creating ten cards of widgets costs
         about a second on this machine, and the demo searches repeatedly, so a
         second search only rewrites the text that changed.
+    @staticmethod
+    def _style_dropdown(menu: Any) -> None:
+        """Strip the native menu border and draw a crisp chevron on the button.
+
+        CTk draws the arrow as a glyph of its ``CustomTkinter_shapes_font``,
+        and it registers that font on Windows only, so on any other machine the
+        button shows a literal ``Y``. The chevron is a drawn line instead, at
+        2 px with butt caps and the glyph's own geometry, so it needs no font
+        and its edges stay sharp at any scale.
         """
         while len(self.cards) < len(results):
             self._build_card()
@@ -554,24 +573,48 @@ class CineSearchApp(ctk.CTk):
         )
         title.grid(row=0, column=1, sticky="w", padx=(0, 12), pady=(12, 4))
 
-        badges = tk.Frame(card, bg=SURFACE)
-        badges.grid(row=1, column=1, sticky="w", padx=(0, 12))
-        pills = []
-        # Five slots cover type, region and up to three genres.
-        for column in range(5):
-            pill = tk.Label(
-                badges, text="", font=fonts["badge"], fg=MUTED, bg=SURFACE_HI,
-                padx=7, pady=2,
+        def chevron(x: float, y: float, size: float) -> bool:
+            """Draw the arrow as a two-point-wide line, replacing CTk's glyph."""
+            canvas = menu._canvas
+            existing = canvas.find_withtag("dropdown_arrow")
+            if existing and canvas.type(existing[0]) != "line":
+                # CTk has already drawn its font glyph here; the tag alone does
+                # not tell it apart from our line, so drop it by item type.
+                canvas.delete(*existing)
+                existing = ()
+            if not existing:
+                canvas.create_line(
+                    0, 0, 0, 0, tags="dropdown_arrow",
+                    width=2, capstyle=tk.BUTT, joinstyle=tk.MITER,
+                )
+                canvas.tag_raise("dropdown_arrow")
+            half, rise = size / 2, size / 5
+            canvas.coords(
+                "dropdown_arrow",
+                x - half, y - rise,
+                x, y + rise,
+                x + half, y - rise,
             )
-            pill.grid(row=0, column=column, padx=(0, 6))
-            pill.grid_remove()
-            pills.append(pill)
+            canvas.itemconfigure(
+                "dropdown_arrow",
+                fill=menu._apply_appearance_mode(menu._text_color),
+                width=2,
+            )
+            return False
 
-        overview = tk.Label(
-            card, text="", font=fonts["body"], fg=MUTED, bg=SURFACE, anchor="w",
-            justify="left", wraplength=640,
-        )
-        overview.grid(row=2, column=1, sticky="ew", padx=(0, 12), pady=(8, 4))
+        try:
+            menu._draw_engine.draw_dropdown_arrow = chevron
+            # The menu drew its glyph while it was being constructed, so swap it
+            # now rather than waiting for the next resize to call the patch.
+            chevron(
+                menu._apply_widget_scaling(
+                    menu._current_width - menu._current_height / 2
+                ),
+                menu._apply_widget_scaling(menu._current_height / 2),
+                menu._apply_widget_scaling(menu._current_height / 3),
+            )
+        except AttributeError:
+            pass
 
         matched = tk.Label(
             card, text="", font=fonts["meta"], fg=MUTED, bg=SURFACE, anchor="w",

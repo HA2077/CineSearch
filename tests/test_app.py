@@ -1,4 +1,4 @@
-"""Tests for the GUI formatting and colour helpers (no Tk window is created)."""
+"""Tests for the GUI formatting and colour helpers, plus the dropdown arrow."""
 
 from __future__ import annotations
 
