@@ -4,8 +4,10 @@ The thesaurus in ``data/synonyms.json`` maps a plot word a user would type to
 the words a synopsis would use ("meth" -> "methamphetamine", "drug", "cartel").
 Expansion closes that vocabulary gap without letting the query drift: every
 original stem keeps weight ``1.0`` and every synonym is added at a decayed
-weight, so a document that matches what the user actually typed always outranks
-one that only matches an expansion.
+weight, so an original term always outweighs any single synonym. Three synonyms
+can still add up past one original term, so the thesaurus leaves out words that
+appear all over the catalog: a synonym carried by a fifth of the entries cannot
+tell films apart.
 
 Keys and values are both normalised with :func:`src.preprocessing.preprocess_text`
 on load, so a lookup can never miss because the JSON stores a raw word while the
@@ -126,7 +128,9 @@ def expand_query(
     most ``max_synonyms_per_term`` synonyms, in the order the thesaurus lists
     them, at ``synonym_weight``. A stem that is already an original query term
     keeps ``1.0`` even when another term lists it as a synonym, so an explicit
-    user word is never downgraded. Repeated input tokens are collapsed.
+    user word is never downgraded. Repeated input tokens are collapsed, and
+    synonyms are only ever looked up for the user's own terms, never for another
+    synonym, so an expansion cannot fan out into a second generation.
 
     Args:
         stemmed_tokens: Query stems from the preprocessing pipeline.
