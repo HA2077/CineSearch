@@ -25,7 +25,7 @@ from typing import Any
 import customtkinter as ctk
 
 from src.preprocessing import stem_tokens
-from src.rankers import SearchEngine
+from src.rankers import MODELS as RANKING_MODELS, MODES as RANKING_MODES, SearchEngine
 
 # --- palette (IMDb) -------------------------------------------------------
 BG = "#0B0B0D"
@@ -44,12 +44,18 @@ WHEEL_PX = 46
 HOVER_RATE = 16.0  # button and chip fills
 CARET_RATE = 20.0  # carets and indicators
 
+#: Display label -> engine model. The values must stay the names
+#: :data:`src.rankers.MODELS` accepts, which ``tests/test_app.py`` checks.
 MODELS: dict[str, str] = {"BM25": "bm25", "TF-IDF Cosine": "tfidf"}
+
 SETUPS = (
     "Setup 1: Baseline",
     "Setup 2: Synonym Expansion",
     "Setup 3: Field Weighting + Expansion",
 )
+#: Each setup label selects one engine mode, in the order of
+#: :data:`src.rankers.MODES`, so the selector cannot drift from the ranking code.
+SETUP_MODES: dict[str, str] = dict(zip(SETUPS, RANKING_MODES))
 REGIONS = ("All", "International", "Egyptian")
 EXAMPLES = (
     "chemistry teacher cooks drugs",
@@ -86,6 +92,41 @@ def field_breakdown(result: dict[str, Any]) -> str:
         for field in result["field_hits"]
     )
     return f"Matched: {matched}    Fields: {counts}"
+
+
+EMPTY_STATES: dict[str, tuple[str, str, str]] = {
+    "start": (
+        "START HERE",
+        "Describe a plot, a character or a mood.",
+        "The engine reads titles, keywords, genres and overviews.",
+    ),
+    "nomatch": (
+        "NO MATCHES",
+        "Nothing in the catalog matches that plot.",
+        "Try fewer or more general words.",
+    ),
+    "filler": (
+        "NO KEYWORDS",
+        "That query is all filler words.",
+        "Describe what happens, not just who or when.",
+    ),
+}
+
+
+def placeholder_copy(phase: str, region: str = "All") -> tuple[str, str, str]:
+    """Return the caption, headline and subline of the empty-state panel.
+
+    A region filter can empty the list while the catalog still holds matches,
+    so the no-match copy names the active region instead of claiming that
+    nothing matches at all.
+    """
+    if phase == "nomatch" and region not in ("", "All"):
+        return (
+            "NO MATCHES",
+            f"Nothing in {region} titles matches that plot.",
+            "Set Region to All, or try fewer or more general words.",
+        )
+    return EMPTY_STATES.get(phase, EMPTY_STATES["start"])
 
 
 def mix(start: str, end: str, t: float) -> str:
@@ -760,12 +801,15 @@ class CineSearchApp(ctk.CTk):
             self._style_dropdown(menu)
             self.menus.append(menu)
 
-    def _style_dropdown(self, menu: Any) -> None:
+    @staticmethod
+    def _style_dropdown(menu: Any) -> None:
         """Strip the native menu border and draw a crisp chevron on the button.
 
-        CTk's arrow is a three-point line with ``width = size / 3`` and round
-        caps, which reads as a soft blob. The replacement keeps the same
-        geometry at 2 px with butt caps, so the edges stay sharp at any scale.
+        CTk draws the arrow as a glyph of its ``CustomTkinter_shapes_font``,
+        and it registers that font on Windows only, so on any other machine the
+        button shows a literal ``Y``. The chevron is a drawn line instead, at
+        2 px with butt caps and the glyph's own geometry, so it needs no font
+        and its edges stay sharp at any scale.
         """
         try:
             popup = menu._dropdown_menu
@@ -779,24 +823,45 @@ class CineSearchApp(ctk.CTk):
             pass
 
         def chevron(x: float, y: float, size: float) -> bool:
+            """Draw the arrow as a two-point-wide line, replacing CTk's glyph."""
             canvas = menu._canvas
-            if not canvas.find_withtag("dropdown_arrow"):
+            existing = canvas.find_withtag("dropdown_arrow")
+            if existing and canvas.type(existing[0]) != "line":
+                # CTk has already drawn its font glyph here; the tag alone does
+                # not tell it apart from our line, so drop it by item type.
+                canvas.delete(*existing)
+                existing = ()
+            if not existing:
                 canvas.create_line(
                     0, 0, 0, 0, tags="dropdown_arrow",
                     width=2, capstyle=tk.BUTT, joinstyle=tk.MITER,
                 )
-            half, rise = 5.0, 2.6
+                canvas.tag_raise("dropdown_arrow")
+            half, rise = size / 2, size / 5
             canvas.coords(
                 "dropdown_arrow",
                 x - half, y - rise,
                 x, y + rise,
                 x + half, y - rise,
             )
-            canvas.itemconfigure("dropdown_arrow", fill=MUTED, width=2)
+            canvas.itemconfigure(
+                "dropdown_arrow",
+                fill=menu._apply_appearance_mode(menu._text_color),
+                width=2,
+            )
             return False
 
         try:
             menu._draw_engine.draw_dropdown_arrow = chevron
+            # The menu drew its glyph while it was being constructed, so swap it
+            # now rather than waiting for the next resize to call the patch.
+            chevron(
+                menu._apply_widget_scaling(
+                    menu._current_width - menu._current_height / 2
+                ),
+                menu._apply_widget_scaling(menu._current_height / 2),
+                menu._apply_widget_scaling(menu._current_height / 3),
+            )
         except AttributeError:
             pass
 
@@ -944,21 +1009,20 @@ class CineSearchApp(ctk.CTk):
         region = self.region_var.get()
         started = time.perf_counter()
         output = self.engine.search(
-            query, model=model, top_k=TOP_K if region == "All" else TOP_K * 5
+            query,
+            model=model,
+            mode=SETUP_MODES[setup],
+            top_k=TOP_K,
+            region=None if region == "All" else region,
         )
         elapsed = (time.perf_counter() - started) * 1000
-        results = [
-            result
-            for result in output["results"]
-            if region == "All" or result["region"] == region
-        ][:TOP_K]
+        results = output["results"]
 
         tokens, stems, expanded = trace_parts(output["query_trace"])
         self._strip_trace = (tokens, stems, expanded)
         self._draw_strip()
         self.latency.configure(text=f"{elapsed:.1f}", text_color=TEXT)
-        note = "" if setup == SETUPS[0] else " \u00b7 setup pending #7/#8"
-        self.count.configure(text=f"{len(results)} results{note}" if results else "")
+        self.count.configure(text=f"{len(results)} results" if results else "")
         if not output["query_trace"]["stems"]:
             self.phase = "filler"
         elif results:
@@ -1013,24 +1077,9 @@ class CineSearchApp(ctk.CTk):
         sub_font = self.fonts["subhint"]
         chip_font = self.fonts["chip"]
 
-        copy = {
-            "start": (
-                "START HERE",
-                "Describe a plot, a character or a mood.",
-                "The engine reads titles, keywords, genres and overviews.",
-            ),
-            "nomatch": (
-                "NO MATCHES",
-                "Nothing in the catalog matches that plot.",
-                "Try fewer or more general words.",
-            ),
-            "filler": (
-                "NO KEYWORDS",
-                "That query is all filler words.",
-                "Describe what happens, not just who or when.",
-            ),
-        }
-        caption, headline, subline = copy.get(self.phase, copy["start"])
+        caption, headline, subline = placeholder_copy(
+            self.phase, self.region_var.get()
+        )
 
         rows: list[list[tuple[str, int]]] = []
         row: list[tuple[str, int]] = []
